@@ -1,0 +1,115 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Microsoft.Win32;
+using Xunit;
+
+namespace FrameDropChecker.Tests
+{
+    public class FactRulesTests
+    {
+        static SystemFacts Healthy() => new SystemFacts
+        {
+            CpuName = "AMD Ryzen 7 7800X3D", MemoryGB = 31.8, PageFileMB = 4096, UptimeDays = 1, DiskType = "SSD", DiskHealthy = true, DiskFreeGB = 300, DiskFreePercent = 40, GamePath = @"C:\Steam\TslGame.exe",
+            Memory = { new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 }, new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 } }, Gpus = { new Gpu { Name = "RTX", Hz = 240, DriverDate = DateTime.Now } },
+            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = 0, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0,
+            GameSettings = new Dictionary<string, string> { ["InGameFrameRateLimitType"] = "Customizable", ["InGameCustomFrameRateLimit"] = "239.98" }
+        };
+        static Level? Of(SystemFacts f, string id) => FactRules.Evaluate(f).FirstOrDefault(x => x.Id == id)?.Level;
+
+        [Theory]
+        [InlineData("F5-6000J3636F16G", 6000)] [InlineData("F4-3200C16-8GVK  ", 3200)] [InlineData("CMK32GX5M2B5600C36", 5600)] [InlineData("CMK16GX4M2B3200C16", 3200)]
+        [InlineData("KF432C16BB/8", 3200)] [InlineData("KF560C36-16", 6000)] [InlineData("BL8G32C16U4B.8FE", 3200)] [InlineData("M378A1K43CB2-CTD", null)] [InlineData("", null)] [InlineData(null, null)]
+        public void 메모리_제품명에서_정격_속도를_읽는다(string part, int? expected) => Assert.Equal(expected, FactRules.RatedMemorySpeed(part));
+
+        [Fact] public void 정상_PC에는_문제가_없다() => Assert.DoesNotContain(FactRules.Evaluate(Healthy()), x => x.Level != Level.Good);
+
+        [Fact] public void 문제가_있는_구성을_찾는다()
+        {
+            var f = Healthy(); f.Memory.RemoveAt(0); f.Memory[0].Speed = 4800; f.DiskType = "HDD"; f.HardwareErrors = 3; f.BackgroundCapture = new RegistryState { Exists = true, Value = 1 };
+            Assert.Equal(Level.Critical, Of(f, "memory-speed")); Assert.Equal(Level.Critical, Of(f, "memory-single")); Assert.Equal(Level.Critical, Of(f, "disk-hdd")); Assert.Equal(Level.Critical, Of(f, "hardware-errors")); Assert.Equal(Level.Warning, Of(f, "capture"));
+        }
+
+        [Fact] public void 절반으로_보고된_메모리_속도는_정상이다() { var f = Healthy(); foreach (var m in f.Memory) m.Speed = 3000; Assert.Null(Of(f, "memory-speed")); }
+        [Fact] public void 아무것도_읽지_못해도_확인_못_함으로_알린다() { var r = FactRules.Evaluate(new SystemFacts()); Assert.DoesNotContain(r, x => x.Level == Level.Critical || x.Level == Level.Warning); Assert.True(r.Count(x => x.Level == Level.Unknown) >= 6); }
+    }
+
+    public sealed class SettingFixerTests : IDisposable
+    {
+        const string TestRoot = @"Software\FrameDropCheckerTest";
+        const string Game = @"D:\Games\TslGame\Binaries\Win64\TslGame.exe";
+        readonly string folder = Path.Combine(Path.GetTempPath(), "FrameDropCheckerTest-" + Guid.NewGuid().ToString("N"));
+        readonly string keyPath = TestRoot + @"\" + Guid.NewGuid().ToString("N");
+        readonly RegistryKey root;
+        readonly UserContext user;
+        static readonly Guid Balanced = new Guid("381b4222-f694-41f0-9685-ff5bb260df2e");
+        Guid power = Balanced;
+        bool running;
+
+        public SettingFixerTests() { root = Registry.CurrentUser.CreateSubKey(keyPath); user = new UserContext(root, folder); }
+        public void Dispose() { root.Dispose(); Registry.CurrentUser.DeleteSubKeyTree(keyPath); if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+
+        SettingFixer Fixer() => new SettingFixer(user, () => power, g => power = g, () => running);
+        void Put(string path, string name, object value) { using (var k = root.CreateSubKey(path)) k.SetValue(name, value); }
+        RegistryState Get(string path, string name) => SystemReader.Get(root, path, name);
+        SystemFacts Facts() => new SystemFacts { PowerPlan = power, HighPerformanceExists = true, GamePath = Game, Gpus = { new Gpu(), new Gpu() }, GameMode = Get(SystemReader.GameBarKey, "AutoGameModeEnabled"), BackgroundCapture = Get(SystemReader.CaptureKey, "HistoricalCaptureEnabled"), GpuPreference = Get(SystemReader.GpuKey, Game) };
+        void Seed() { Put(SystemReader.DvrKey, "GameDVR_Enabled", 1); Put(SystemReader.CaptureKey, "HistoricalCaptureEnabled", 1); Put(SystemReader.GameBarKey, "AutoGameModeEnabled", 0); Put(SystemReader.GpuKey, Game, "SwapEffectUpgradeEnable=1;GpuPreference=1;"); }
+
+        [Fact] public void 바꾼_뒤_모두_원래대로_되돌린다()
+        {
+            Seed(); var fixer = Fixer();
+            Assert.All(fixer.Apply(fixer.Plan(Facts())), m => Assert.StartsWith("완료", m));
+            Assert.Equal(PowerPlan.HighPerformance, power); Assert.Equal(0, Get(SystemReader.DvrKey, "GameDVR_Enabled").Value); Assert.Equal(0, Get(SystemReader.CaptureKey, "AppCaptureEnabled").Value);
+            Assert.Equal(1, Get(SystemReader.GameBarKey, "AutoGameModeEnabled").Value); Assert.Equal("SwapEffectUpgradeEnable=1;GpuPreference=2;", Get(SystemReader.GpuKey, Game).Value);
+            Assert.Empty(fixer.Plan(Facts())); Assert.True(fixer.CanUndo);
+
+            Assert.All(fixer.Undo(), m => Assert.StartsWith("되돌림", m));
+            Assert.Equal(Balanced, power); Assert.Equal(1, Get(SystemReader.DvrKey, "GameDVR_Enabled").Value); Assert.False(Get(SystemReader.CaptureKey, "AppCaptureEnabled").Exists); Assert.Equal(1, Get(SystemReader.CaptureKey, "HistoricalCaptureEnabled").Value);
+            Assert.Equal(0, Get(SystemReader.GameBarKey, "AutoGameModeEnabled").Value); Assert.Equal("SwapEffectUpgradeEnable=1;GpuPreference=1;", Get(SystemReader.GpuKey, Game).Value); Assert.False(fixer.CanUndo);
+        }
+
+        [Fact] public void 게임이_켜져_있으면_아무것도_바꾸지_않는다()
+        { Seed(); var fixer = Fixer(); var plan = fixer.Plan(Facts()); running = true; Assert.Throws<InvalidOperationException>(() => fixer.Apply(plan)); Assert.Equal(Balanced, power); Assert.Equal(1, Get(SystemReader.DvrKey, "GameDVR_Enabled").Value); Assert.False(fixer.CanUndo); }
+
+        [Fact] public void 직접_다시_바꾼_값은_덮어쓰지_않는다()
+        { Seed(); var fixer = Fixer(); fixer.Apply(fixer.Plan(Facts())); var saver = new Guid("a1841308-3541-4fab-bc81-f71556f20b4a"); power = saver; fixer.Undo(); Assert.Equal(saver, power); Assert.Equal(1, Get(SystemReader.DvrKey, "GameDVR_Enabled").Value); }
+
+        [Fact] public void 저장_파일이_조작되어도_다른_설정은_쓰지_않는다()
+        {
+            Directory.CreateDirectory(user.BackupFolder); Put(@"Software\Other", "Value", "a");
+            File.WriteAllText(Path.Combine(user.BackupFolder, "되돌리기-1.json"), "[{\"Id\":\"x\",\"Title\":\"x\",\"Path\":\"Software\\\\Other\",\"Name\":\"Value\",\"Target\":\"a\",\"OldExists\":true,\"OldValue\":\"b\",\"OldKind\":\"String\"}]");
+            File.WriteAllText(Path.Combine(user.BackupFolder, "되돌리기-2.json"), "{깨진 파일");
+            File.WriteAllText(Path.Combine(user.BackupFolder, "되돌리기-3.json"), "[null]");
+            Assert.All(Fixer().Undo(), m => Assert.StartsWith("실패", m)); Assert.Equal("a", Get(@"Software\Other", "Value").Value);
+        }
+
+        [Theory, InlineData("e9a42b02-d5df-448d-aa00-03f14749eb61"), InlineData("11111111-2222-3333-4444-555555555555")] public void 최고의_성능이나_사용자_전원_설정은_바꾸지_않는다(string plan)
+        { power = new Guid(plan); Assert.DoesNotContain(Fixer().Plan(Facts()), x => x.Id == "power"); Assert.Equal(Level.Good, FactRules.Evaluate(Facts()).Single(x => x.Id == "power").Level); }
+
+        [Fact] public void 고치기_직전에_직접_바꾼_값으로_되돌린다()
+        { Seed(); var fixer = Fixer(); var plan = fixer.Plan(Facts()); Put(SystemReader.GpuKey, Game, "GpuPreference=0;"); fixer.Apply(plan); fixer.Undo(); Assert.Equal("GpuPreference=0;", Get(SystemReader.GpuKey, Game).Value); }
+
+        [Fact] public void 원래_값의_형식까지_되돌린다()
+        {
+            using (var k = root.CreateSubKey(SystemReader.GameBarKey)) k.SetValue("AutoGameModeEnabled", 0L, RegistryValueKind.QWord);
+            using (var k = root.CreateSubKey(SystemReader.DvrKey)) k.SetValue("GameDVR_Enabled", new byte[] { 1 }, RegistryValueKind.Binary);
+            var fixer = Fixer(); var plan = fixer.Plan(Facts()); Assert.DoesNotContain(plan, x => x.Name == "GameDVR_Enabled");
+            fixer.Apply(plan); Assert.Equal(1, Get(SystemReader.GameBarKey, "AutoGameModeEnabled").Value); fixer.Undo();
+            Assert.Equal("QWord", Get(SystemReader.GameBarKey, "AutoGameModeEnabled").Kind); Assert.Equal(0L, Get(SystemReader.GameBarKey, "AutoGameModeEnabled").Value);
+        }
+
+        [Fact] public void 코어_묶음이_둘인_X3D는_전원을_바꾸지_않는다()
+        { var f = Facts(); f.CpuName = "AMD Ryzen 9 7950X3D 16-Core Processor"; Assert.DoesNotContain(Fixer().Plan(f), x => x.Id == "power"); }
+    }
+
+    public class ReportTests
+    {
+        [Fact] public void 결과에_위험한_글자를_그대로_넣지_않는다()
+        {
+            var s = Enumerable.Range(0, 5).Select(i => new Sample { Time = DateTime.Now.AddSeconds(i), Game = true, TopProgram = "</script><b>" }).ToList();
+            string html = ReportWriter.Build(new SystemFacts { CpuName = "<img src=x>" }, new[] { new Finding(Level.Info, "a", "<script>x", "&") }, s, new SessionResult());
+            Assert.DoesNotContain("<img src=x>", html); Assert.DoesNotContain("<script>x", html); Assert.Contains("&lt;script&gt;x", html);
+        }
+    }
+}

@@ -1,0 +1,264 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FrameDropChecker
+{
+    public sealed class DipEvent
+    {
+        public DateTime Start, End;
+        public int Seconds;
+        public double LowestFps, WorstMs;
+        public string Cause;
+        public string Program;
+    }
+
+    public sealed class SessionResult
+    {
+        public int GameSeconds, PlaySeconds, LoadingSkipped, LobbySeconds;
+        public double? NormalFps, FastFps, OnePercentLow;
+        public bool Usable;
+        public string Problem = "", Todo = "[다시 점검하기]를 누른 뒤 배그를 켜고 한 판 이상 진행하세요.";
+        public List<DipEvent> Events = new List<DipEvent>();
+        public List<(string Cause, int Count, int Seconds)> Causes = new List<(string, int, int)>();
+        public string MainCause => Causes.Count == 0 ? null : Causes[0].Cause;
+    }
+
+    /// <summary>1초 기록에서 프레임 급락을 찾고, 그 순간에만 나타난 변화로 원인을 가린다.</summary>
+    public static class DipAnalyzer
+    {
+        const double DipRatio = 0.7;
+        const int MinimumPlaySeconds = 60, MinimumLobbySeconds = 20, ShortLobbySeconds = 8, LoadingNearLobbySeconds = 30, AfterLoadingSeconds = 30, BootSeconds = 60, BootLobbySeconds = 180;
+
+        static readonly (string Id, Func<Sample, double?, bool?> Test)[] Causes =
+        {
+            ("cpu-throttle", (s, v) => s.CpuLimit == null && s.CpuPerformance == null ? (bool?)null : s.CpuLimit < 95 || s.CpuPerformance < 95 && s.CpuTotal > 30),
+            ("memory", (s, v) => s.MemoryFreeMB == null ? (bool?)null : s.MemoryFreeMB < 1000 || s.CommitPercent > 92 || s.PagesIn > 2000 && s.MemoryFreeMB < 2000),
+            ("disk", (s, v) => s.DiskReadMs == null ? (bool?)null : s.DiskReadMs > 25 && s.DiskReadMBs >= 0.5),
+            ("background", (s, v) => s.OtherCpu == null ? (bool?)null : s.OtherCpu > 15),
+            ("driver", (s, v) => s.DriverTime == null ? (bool?)null : s.DriverTime > 5),
+            ("video-memory", (s, v) => s.VideoMemoryMB == null || v == null ? (bool?)null : s.VideoMemoryMB > v * 0.95)
+        };
+
+        public static SessionResult Analyze(IReadOnlyList<Sample> samples, double? videoMemoryMB)
+        {
+            var result = new SessionResult { GameSeconds = samples.Count(s => s.Game) };
+            if (result.GameSeconds == 0) { result.Problem = "기록하는 동안 배그가 켜지지 않았습니다."; return result; }
+            if (samples.All(s => s.Fps == null)) { result.Problem = "배그의 초당 화면 수를 읽지 못했습니다."; return result; }
+            if (samples.All(s => !(s.Fps > 0))) { result.Problem = "배그의 화면 신호를 찾지 못했습니다."; return result; }
+
+            // 창을 바꾸는 순간과 게임을 막 켠 때는 급락이 아니므로 뺀다.
+            var active = new List<Sample>();
+            for (int i = 0; i < samples.Count; i++)
+            {
+                bool steady = true;
+                for (int k = Math.Max(0, i - 2); k <= Math.Min(samples.Count - 1, i + 2); k++) steady &= samples[k].Game && samples[k].Foreground;
+                if (steady && samples[i].Fps != null) active.Add(samples[i]);
+            }
+            var lobby = FindLobby(active);
+            active = SkipBoot(samples, active, lobby, out var bootEnds);
+            var play = active.Where(s => !lobby.Contains(s)).ToList();
+            // 30이나 60으로 고정하고 게임하는 PC에서는 로비와 경기를 나눌 수 없으므로 빼지 않는다.
+            if (lobby.Count > 0 && (play.Count == 0 || Top(play, 0.8) < Median(lobby.Select(s => s.Fps)) * 1.1)) { lobby.Clear(); play = active; }
+            result.LobbySeconds = lobby.Count;
+            result.PlaySeconds = play.Count;
+            if (play.Count < MinimumPlaySeconds) {
+                int behind = samples.Count(s => s.Game && !s.Foreground);
+                result.Problem = $"경기 기록이 {play.Count}초뿐입니다. " + (behind > play.Count ? $"배그가 다른 창 뒤에 있던 {behind}초는 뺐습니다." : "한 판 이상 진행해야 합니다.");
+                return result;
+            }
+
+            // 급락이 경기의 대부분인 PC에서도 평소 값을 놓치지 않도록 중앙값이 아니라 상위 20% 지점을 기준으로 삼는다.
+            double normal = Top(play, 0.8);
+            result.FastFps = Top(play, 0.9);
+            bool Low(Sample s) => s.Fps < normal * DipRatio || s.WorstMs > Math.Max(100, 5000 / normal);
+            // 불러오는 화면만 잘라내고, 바로 이어지는 낮은 프레임은 급락으로 남긴다.
+            var loading = FindLoading(play, lobby, bootEnds, Low);
+            result.LoadingSkipped = Group(play.Where(loading.Contains)).Count;
+            var dips = Group(play.Where(s => Low(s) && !loading.Contains(s)));
+            var excluded = new HashSet<Sample>(dips.SelectMany(g => g).Concat(loading));
+            var calm = play.Where(s => !excluded.Contains(s)).ToList();
+            if (calm.Count == 0) { result.Problem = "비교할 평소 구간이 없습니다."; return result; }
+
+            result.Usable = true;
+            result.NormalFps = Median(calm.Select(s => s.Fps));
+            var frames = play.Where(s => !loading.Contains(s) && s.FrameTimes != null).SelectMany(s => s.FrameTimes).OrderBy(x => x).ToList();
+            if (frames.Count > 0) result.OnePercentLow = 1000.0 / frames[Math.Min(frames.Count - 1, (int)(frames.Count * 0.99))];
+
+            foreach (var g in dips)
+            {
+                string cause = FindCause(g, calm, videoMemoryMB);
+                result.Events.Add(new DipEvent
+                {
+                    Start = g[0].Time, End = g.Last().Time, Seconds = (int)Math.Round((g.Last().Time - g[0].Time).TotalSeconds) + 1,
+                    LowestFps = g.Min(s => s.Fps.Value), WorstMs = g.Max(s => s.WorstMs ?? 0), Cause = cause,
+                    Program = cause == "background" ? g.Where(s => s.TopProgram != null).GroupBy(s => s.TopProgram).OrderByDescending(x => x.Sum(s => s.TopCpu ?? 0)).Select(x => x.Key).FirstOrDefault() : null
+                });
+            }
+            result.Causes = result.Events.GroupBy(e => e.Cause).Select(g => (g.Key, g.Count(), g.Sum(e => e.Seconds))).OrderByDescending(x => x.Item3).ToList();
+            return result;
+        }
+
+        static double Top(List<Sample> list, double share) => list.Select(s => s.Fps.Value).OrderBy(x => x).ElementAt((int)(list.Count * share));
+
+        // 게임을 켜는 것까지 기록되었으면 로고와 접속 화면, 곧 첫 로비가 나오기 전은 모두 뺀다.
+        static List<Sample> SkipBoot(IReadOnlyList<Sample> samples, List<Sample> active, HashSet<Sample> lobby, out List<Sample> ends)
+        {
+            ends = new List<Sample>();
+            for (int i = 1; i < samples.Count; i++)
+            {
+                if (!samples[i].Game || samples[i - 1].Game) continue;
+                DateTime start = samples[i].Time, until = start.AddSeconds(BootSeconds);
+                // 로고 영상도 30이나 60에 고정될 수 있으므로, 켠 지 3분 안에 시작한 고정 구간 중 마지막을 첫 로비로 본다.
+                var first = Group(lobby.OrderBy(s => s.Time)).Select(g => g[0]).LastOrDefault(s => s.Time >= start && (s.Time - start).TotalSeconds <= BootLobbySeconds);
+                if (first != null && first.Time > until) until = first.Time;
+                active = active.Where(s => s.Time < start || s.Time >= until).ToList();
+                var end = active.FirstOrDefault(s => s.Time >= until);
+                if (end != null) ends.Add(end);
+            }
+            lobby.IntersectWith(active);
+            return active;
+        }
+
+        static bool Between(Sample before, Sample after, double from, double to) { double t = (after.Time - before.Time).TotalSeconds; return t >= from && t <= to; }
+
+        // 로비는 30 또는 60에 붙어 이어진다. 렉은 값이 흔들리므로 오래 붙어 있지 않는다.
+        // 멈춘 화면(불러오기)과 맞닿아 있으면 짧아도 로비로 본다.
+        static HashSet<Sample> FindLobby(List<Sample> active)
+        {
+            var lobby = new HashSet<Sample>();
+            var freezes = Group(active.Where(s => s.Fps < 5)).Where(g => g.Count >= 4).SelectMany(g => new[] { g[0], g.Last() }).ToList();
+            for (int i = 0; i < active.Count; i++)
+            {
+                if (!IsSteady(active, i)) continue;
+                int end = i;
+                while (end + 1 < active.Count && IsSteady(active, end + 1)) end++;
+                // 경계의 1~2초는 앞뒤가 섞여 판정에서 빠지므로 같은 값이면 로비에 붙인다.
+                double level = active[i].Fps.Value;
+                while (i > 0 && !lobby.Contains(active[i - 1]) && Math.Abs(active[i - 1].Fps.Value - level) <= 3) i--;
+                while (end + 1 < active.Count && Math.Abs(active[end + 1].Fps.Value - level) <= 3) end++;
+                if (i <= 5 || end >= active.Count - 6 || end - i + 1 >= MinimumLobbySeconds || end - i + 1 >= ShortLobbySeconds && freezes.Any(f => Between(f, active[i], 0, 15) || Between(active[end], f, 0, 15))) lobby.UnionWith(active.GetRange(i, end - i + 1));
+                i = end;
+            }
+            return lobby;
+        }
+
+        static bool IsSteady(List<Sample> all, int index)
+        {
+            var near = new List<double>();
+            for (int i = Math.Max(0, index - 5); i <= Math.Min(all.Count - 1, index + 5); i++)
+                if (Math.Abs((all[i].Time - all[index].Time).TotalSeconds) <= 6) near.Add(all[i].Fps.Value);
+            double middle = Median(near.Select(x => (double?)x)).Value, now = all[index].Fps.Value;
+            if (Math.Abs(middle - 60) > 2 && Math.Abs(middle - 30) > 1.5) return false;
+            return Math.Abs(now - middle) <= 3 && near.Count(x => Math.Abs(x - middle) <= 3) >= near.Count * 0.7;
+        }
+
+        static List<List<Sample>> Group(IEnumerable<Sample> samples)
+        {
+            var groups = new List<List<Sample>>();
+            foreach (var s in samples)
+                if (groups.Count > 0 && Between(groups.Last().Last(), s, 0, 3)) groups.Last().Add(s); else groups.Add(new List<Sample> { s });
+            return groups;
+        }
+
+        // 로비에서 경기로, 경기에서 로비로 넘어갈 때 화면이 멈춘 구간과 그 앞 몇 초, 맵이 마저 들어오는 뒤 30초. 경기 한가운데의 멈춤은 렉이다.
+        static HashSet<Sample> FindLoading(List<Sample> play, HashSet<Sample> lobby, List<Sample> bootEnds, Func<Sample, bool> low)
+        {
+            var edges = new List<Sample>(bootEnds);
+            foreach (var run in Group(lobby.OrderBy(s => s.Time))) { edges.Add(run[0]); edges.Add(run.Last()); }
+            foreach (var run in Group(play.Where(s => s.Fps < 5)).Where(g => g.Count >= 4))
+                if (edges.Any(e => Between(e, run[0], 0, LoadingNearLobbySeconds) || Between(run.Last(), e, 0, LoadingNearLobbySeconds))) { edges.Add(run[0]); edges.Add(run.Last()); }
+            var inside = Group(play.Where(s => s.Fps < 5)).Where(g => g.Count >= 4 && edges.Contains(g[0])).SelectMany(g => g);
+            return new HashSet<Sample>(inside.Concat(play.Where(s => low(s) && edges.Any(e => Between(e, s, 0, AfterLoadingSeconds) || Between(s, e, 0, 5)))));
+        }
+
+        static string FindCause(List<Sample> dip, List<Sample> calm, double? videoMemoryMB)
+        {
+            foreach (var (id, test) in Causes)
+            {
+                double? now = Share(dip, test, videoMemoryMB), usual = Share(calm, test, videoMemoryMB);
+                // 평소에도 똑같이 나타나는 현상은 급락의 원인으로 보지 않는다.
+                if (now >= 0.3 && (usual == null || usual < 0.2 || now >= usual * 1.5)) return id;
+            }
+            double? gpu = Median(dip.Select(s => s.Gpu));
+            if (gpu == null) return "unknown";
+            return gpu >= 95 ? "gpu" : gpu < 85 ? "cpu" : "mixed";
+        }
+
+        static double? Share(List<Sample> list, Func<Sample, double?, bool?> test, double? videoMemoryMB)
+        {
+            var known = list.Select(s => test(s, videoMemoryMB)).Where(x => x != null).ToList();
+            return known.Count == 0 ? (double?)null : known.Count(x => x == true) / (double)known.Count;
+        }
+
+        public static double? Median(IEnumerable<double?> values)
+        {
+            var v = values.Where(x => x != null).Select(x => x.Value).OrderBy(x => x).ToList();
+            if (v.Count == 0) return null;
+            return v.Count % 2 == 1 ? v[v.Count / 2] : (v[v.Count / 2 - 1] + v[v.Count / 2]) / 2;
+        }
+
+        public static string CauseName(string id)
+        {
+            switch (id)
+            {
+                case "cpu-throttle": return "CPU 속도가 강제로 낮아짐";
+                case "memory": return "메모리 부족";
+                case "disk": return "저장장치에서 읽는 속도가 느림";
+                case "background": return "다른 프로그램이 CPU를 많이 씀";
+                case "driver": return "장치 드라이버가 CPU를 붙잡음";
+                case "video-memory": return "그래픽 메모리가 가득 참";
+                case "gpu": return "그래픽카드 성능 한계";
+                case "cpu": return "CPU·메모리 쪽 한계";
+                case "mixed": return "CPU와 그래픽카드가 함께 바쁨";
+                default: return "원인을 가르지 못함";
+            }
+        }
+
+        static string Remedy(string id, IReadOnlyList<Finding> facts, bool antivirus)
+        {
+            switch (id)
+            {
+                case "cpu-throttle": return "CPU 쿨러와 서멀구리스, BIOS 전력 제한을 확인하고 전원 설정을 고성능으로 바꾸세요.";
+                case "memory": return "게임 중 브라우저 등 다른 프로그램을 끄세요. 반복되면 메모리를 32GB로 늘리세요.";
+                case "disk": return facts.Any(x => x.Id == "disk" && x.Level == Level.Good) ? "게임 중에는 다운로드와 파일 복사를 멈추고, SSD 빈 공간과 상태를 확인하세요." : "배그를 SSD로 옮기고, 게임 중에는 다운로드와 파일 복사를 멈추세요.";
+                case "background": return antivirus ? "MsMpEng는 Windows 보안의 바이러스 검사입니다. 끄지 말고, 검사가 끝난 뒤 게임하세요." : "그 프로그램을 끄고 다시 비교하세요. 이름을 모르는 프로그램이면 먼저 무엇인지 확인하세요.";
+                case "driver": return "랜카드, 사운드, 메인보드 칩셋 드라이버를 최신으로 바꾸고 쓰지 않는 USB 장치를 빼세요.";
+                case "video-memory": return "배그 텍스처를 한 단계 낮추고 브라우저를 끄세요.";
+                case "gpu": return "배그 렌더링 스케일, 안티앨리어싱, 그림자를 낮추세요. 그래픽카드 팬과 먼지, 보조전원 케이블도 확인하세요.";
+                case "cpu":
+                    var suspects = facts.Where(x => x.Level == Level.Critical && new[] { "memory-speed", "memory-single", "disk-hdd" }.Contains(x.Id)).ToList();
+                    return suspects.Count > 0
+                        ? "그래픽카드를 바꿔도 거의 좋아지지 않습니다. 이것부터 고치세요: " + string.Join(" ", suspects.Select(x => x.Todo))
+                        : "그래픽카드를 바꿔도 거의 좋아지지 않습니다. 배그 그림자·효과·가시 거리를 매우 낮음으로 바꾸고, 최대 프레임을 모니터 주사율로 제한하세요.";
+                case "mixed": return "배그 그래픽 옵션을 모두 매우 낮음으로 바꾸고 다시 점검해 비교하세요.";
+                default: return "그래픽 드라이버를 최신으로 바꾸고 다시 점검하세요.";
+            }
+        }
+
+        public static List<Finding> Describe(SessionResult s, IReadOnlyList<Finding> facts)
+        {
+            var r = new List<Finding>();
+            if (!s.Usable) { r.Add(new Finding(Level.Unknown, "session", "프레임 급락은 확인하지 못했습니다", s.Problem, s.Todo)); return r; }
+            if (s.Events.Count == 0 && s.NormalFps < s.FastFps * DipRatio)
+            {
+                r.Add(new Finding(Level.Info, "session", "순간적인 급락보다 전체적으로 낮은 상태로 보입니다", $"대부분 {s.NormalFps:0} 프레임 근처였고, 가장 빠를 때는 {s.FastFps:0} 프레임이 넘었습니다. 로비나 관전 화면에서만 빨랐다면 정상입니다.", "경기 내내 느리게 느껴졌다면 아래의 메모리와 CPU 항목을 먼저 확인하세요."));
+                return r;
+            }
+            if (s.Events.Count == 0)
+            {
+                r.Add(new Finding(Level.Good, "session", "이번 기록에서는 프레임 급락이 없었습니다", $"평소 {s.NormalFps:0} 프레임이었고, 그 70% 아래로 떨어진 순간이 없었습니다."));
+                return r;
+            }
+            for (int i = 0; i < s.Causes.Count; i++)
+            {
+                var (cause, count, seconds) = s.Causes[i];
+                var events = s.Events.Where(e => e.Cause == cause).ToList();
+                string names = string.Join(", ", events.Where(e => e.Program != null).Select(e => e.Program).Distinct().Take(3));
+                string evidence = $"프레임이 급락한 {s.Events.Count}번 중 {count}번, 모두 {seconds}초가 여기에 해당합니다. 평소 {s.NormalFps:0} 프레임에서 최저 {events.Min(e => e.LowestFps):0}까지 떨어졌습니다." + (names == "" ? "" : $" 가장 바빴던 프로그램: {names}");
+                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "급락의 주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, names.Contains("MsMpEng"))));
+            }
+            return r;
+        }
+    }
+}
