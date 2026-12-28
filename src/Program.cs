@@ -20,7 +20,7 @@ namespace FrameDropChecker
                 if (args.Length == 0) NoticeForm.ShowFor(3, "배그가 켜져 있어 실행하지 않습니다", "안전을 위해 배그와 함께 켜지지 않습니다.\n배그를 완전히 끈 뒤 다시 열어 주세요.");
                 return 2;
             }
-            // 이 아래의 모든 창과 작업은 배그가 켜지는 즉시 끝난다.
+            // 이 아래의 모든 창과 작업은 배그가 켜지는 즉시 끝난다. 기본 모드로 기록할 때만 예외이다.
             GameWatch.ExitWhenGameStarts();
             // 제거할 때 설치 프로그램이 부른다.
             if (args.Length == 1 && args[0] == "--stop")

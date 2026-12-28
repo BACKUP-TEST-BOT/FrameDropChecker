@@ -1,4 +1,4 @@
-const defs=[['프레임','',2,0],['그래픽카드 사용률','%',3,100],['가장 바쁜 CPU 코어','%',4,100],['다른 프로그램 CPU 사용','%',5,0],['남은 메모리','GB',6,0],['그래픽 메모리 사용','GB',7,0],['읽기 1회 시간','ms',8,0]];
+const defs=[['프레임','',2,0],['그래픽카드 사용률','%',3,100],['가장 바쁜 CPU 코어','%',4,100],['다른 프로그램 CPU 사용','%',5,0],['남은 메모리','GB',6,0],['그래픽 메모리 사용','GB',7,0],['읽기 1회 시간','ms',8,0],['그래픽카드 온도','도',9,100],['그래픽카드 전력 (한도 대비)','%',10,0],['CPU 전력','W',11,0]];
 const NS='http://www.w3.org/2000/svg',W=900,H=130,L=44,R=12,T=8,B=20,box=document.getElementById('charts'),views=[];
 const el=(n,a,t)=>{const x=document.createElementNS(NS,n);for(const k in a)x.setAttribute(k,a[k]);if(t!=null)x.textContent=t;return x};
 const X=i=>L+(W-L-R)*(P.length<2?0:i/(P.length-1));

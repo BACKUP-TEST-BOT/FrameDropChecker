@@ -16,7 +16,7 @@ namespace FrameDropChecker
     /// </summary>
     public sealed class WindowsRecorder
     {
-        const string SetName = "FrameDropChecker";
+        const string SetName = "FrameDropChecker", SensorFile = "sensors.csv";
         public const int MaximumHours = 3;
         const long RequiredBytes = 3L << 30;
         // 관리자만 쓸 수 있는 Program Files 아래에 둔다. 일반 권한의 다른 프로그램이 기록 위치를 바꿔치기할 수 없다.
@@ -32,7 +32,8 @@ namespace FrameDropChecker
         /// <summary>준비하는 도중에 닫혀 결과를 만들 수 없는 기록이 남아 있다.</summary>
         public bool WasInterrupted => !HasRecording && File.Exists(PreparingFile);
 
-        public void Start()
+        /// <summary>기록을 켜고, 기본 모드가 그래픽카드 상태를 함께 남길 파일의 위치를 돌려준다.</summary>
+        public string Start()
         {
             Discard();
             if (new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace < RequiredBytes) throw new InvalidOperationException($"{Path.GetPathRoot(root)} 드라이브에 빈 공간이 3GB 이상 필요합니다.");
@@ -49,6 +50,7 @@ namespace FrameDropChecker
                 paths["folder"] = folder;
                 File.WriteAllText(StateFile, new JavaScriptSerializer().Serialize(paths), new UTF8Encoding(true));
                 File.Delete(PreparingFile);
+                return Path.Combine(folder, SensorFile);
             }
             catch { Discard(); throw; }
         }
@@ -84,7 +86,9 @@ namespace FrameDropChecker
             string folder = paths["folder"], events = Path.Combine(folder, "events.etl"); paths.Remove("folder");
             string counters = Directory.GetFiles(folder, "*.blg", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
             if (counters == null || !File.Exists(events)) throw new InvalidOperationException("기록 파일이 남아 있지 않습니다. 다시 점검해 주세요.");
-            return SampleBuilder.Build(PerformanceLog.Read(counters, paths), GraphicsTrace.Read(events, gameName + ".exe"), facts, gameName);
+            var samples = SampleBuilder.Build(PerformanceLog.Read(counters, paths), GraphicsTrace.Read(events, gameName + ".exe"), facts, gameName);
+            SensorLog.Merge(samples, SensorLog.Read(Path.Combine(folder, SensorFile)));
+            return samples;
         }
 
         /// <summary>읽지 못한 기록을 한 번 더 시도하도록 남긴다. 이미 한 번 남겼으면 false.</summary>

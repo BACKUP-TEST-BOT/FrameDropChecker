@@ -17,6 +17,11 @@ dotnet test tests/FrameDropChecker.Tests.csproj -c Release -nologo -v q
 if ($LASTEXITCODE) { throw '시험에 실패했습니다.' }
 dotnet build src/FrameDropChecker.csproj -c Release -nologo -v q
 if ($LASTEXITCODE) { throw '빌드에 실패했습니다.' }
-& "$tools\tools\ISCC.exe" /Qp "/DSourceExe=$PSScriptRoot\src\bin\Release\net48\FrameDropChecker.exe" "/DOutputDir=$dist" installer\setup.iss
+# 백신이 방금 만든 파일을 검사하느라 잠깐 잡고 있으면 실패하므로 몇 번 다시 한다.
+foreach ($try in 1..5) {
+    & "$tools\tools\ISCC.exe" /Qp "/DSourceExe=$PSScriptRoot\src\bin\Release\net48\FrameDropChecker.exe" "/DOutputDir=$dist" installer\setup.iss
+    if (-not $LASTEXITCODE) { break }
+    Start-Sleep 2
+}
 if ($LASTEXITCODE) { throw '설치 파일을 만들지 못했습니다.' }
 Get-FileHash "$dist\FrameDropChecker-Setup.exe" -Algorithm SHA256 | Select-Object Hash, Path

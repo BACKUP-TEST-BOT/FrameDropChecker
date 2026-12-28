@@ -13,23 +13,28 @@ namespace FrameDropChecker
 {
     /// <summary>
     /// 버튼 하나로 점검, 결과, 해결을 차례로 진행하는 창.
-    /// 배그가 켜지면 GameWatch가 언제든 이 프로그램을 끝낸다.
+    /// 안전 모드에서는 배그가 켜지면 GameWatch가 언제든 이 프로그램을 끝낸다.
+    /// 기본 모드에서는 켜진 채로 그래픽카드 상태를 함께 기록하고, 배그가 꺼지면 결과를 만든다.
     /// </summary>
     public sealed class MainForm : Form
     {
-        enum Step { Ready, Working, Started, Done, Fixed }
+        enum Step { Ready, Working, Started, Recording, Done, Fixed }
 
         readonly UserContext user;
         readonly SettingFixer fixer;
         readonly Label title = new Label(), status = new Label();
         readonly RichTextBox details = new RichTextBox();
-        readonly Button action = new Button();
-        readonly LinkLabel openReport = new LinkLabel(), openFolder = new LinkLabel(), undo = new LinkLabel();
+        readonly Button action = new Button(), basic = new Button();
+        readonly LinkLabel openReport = new LinkLabel(), openFolder = new LinkLabel(), undo = new LinkLabel(), memoryTest = new LinkLabel();
         readonly WindowsRecorder recorder = new WindowsRecorder();
         readonly System.Windows.Forms.Timer countdown = new System.Windows.Forms.Timer { Interval = 1000 };
-        const int CloseAfterSeconds = 15;
+        // 실행기에서 게임으로 넘어가는 사이를 끝난 것으로 보지 않도록, 게임이 꺼진 뒤 이만큼 기다린다.
+        const int CloseAfterSeconds = 15, GameEndSeconds = 10;
         Step step;
-        int closeIn;
+        int closeIn, quiet;
+        bool played;
+        SensorLog sensors;
+        GpuSensor gpu;
         List<FixItem> fixes = new List<FixItem>();
         string report;
 
@@ -41,7 +46,7 @@ namespace FrameDropChecker
             Text = "프레임 점검기 " + Updater.Current.ToString(3);
             Font = new Font("Malgun Gothic", 10.5f);
             AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(600, 560); MinimumSize = new Size(480, 460);
+            ClientSize = new Size(600, 620); MinimumSize = new Size(480, 520);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White; ForeColor = Color.FromArgb(25, 25, 25);
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -52,21 +57,26 @@ namespace FrameDropChecker
             action.Dock = DockStyle.Fill; action.Height = 64; action.FlatStyle = FlatStyle.Flat; action.FlatAppearance.BorderSize = 0;
             action.BackColor = Color.FromArgb(27, 100, 190); action.ForeColor = Color.White; action.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold); action.Margin = new Padding(0, 12, 0, 12);
             action.Click += async (s, e) => await OnAction();
+            basic.Dock = DockStyle.Fill; basic.Height = 44; basic.FlatStyle = FlatStyle.Flat; basic.FlatAppearance.BorderColor = basic.ForeColor = Color.FromArgb(176, 52, 40);
+            basic.BackColor = Color.White; basic.Margin = new Padding(0, 0, 0, 12); basic.Text = "기본 모드로 점검 (정지 위험 있음)";
+            basic.Click += async (s, e) => { if (step == Step.Ready && ConfirmBasic()) await Guard(() => StartRecording(true)); };
             var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
             AddLink(openReport, "자세한 결과 보기", () => OpenInExplorer(report));
             AddLink(openFolder, "결과 파일 위치 열기", () => OpenInExplorer("/select,\"" + report + "\"", true));
+            AddLink(memoryTest, "램 검사하기", TestMemory);
             AddLink(undo, "바꾼 설정 되돌리기", UndoFixes);
             void AddLink(LinkLabel link, string text, Action run) { link.Text = text; link.AutoSize = true; link.Margin = new Padding(0, 0, 20, 0); link.LinkColor = Color.FromArgb(27, 100, 190); link.LinkClicked += (s, e) => run(); links.Controls.Add(link); }
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(28, 24, 28, 20), ColumnCount = 1, RowCount = 5 };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(28, 24, 28, 20), ColumnCount = 1, RowCount = 6 };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle());
-            layout.Controls.Add(title); layout.Controls.Add(status); layout.Controls.Add(details); layout.Controls.Add(action); layout.Controls.Add(links);
+            layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle());
+            layout.Controls.Add(title); layout.Controls.Add(status); layout.Controls.Add(details); layout.Controls.Add(action); layout.Controls.Add(basic); layout.Controls.Add(links);
             Controls.Add(layout);
             AcceptButton = action;
             ResumeLayout(true);
             ActiveControl = action;
-            countdown.Tick += (s, e) => CountDown();
+            countdown.Tick += async (s, e) => { CountDown(); await WatchGame(); };
+            FormClosed += (s, e) => StopSensors();
             countdown.Start();
             ShowReady();
             // 지난번에 켜 둔 기록이 있으면 버튼을 누르지 않아도 바로 결과를 만든다.
@@ -87,23 +97,63 @@ namespace FrameDropChecker
             action.Text = $"닫기 ({closeIn}초 뒤 저절로 닫힘)";
         }
 
+        // 배그가 켜졌다 꺼지면 버튼을 누르지 않아도 결과를 만든다.
+        async Task WatchGame()
+        {
+            if (step != Step.Recording) return;
+            if (GameWatch.Playing && !played) { played = true; status.Text = "기록하고 있습니다. 배그를 끄면 저절로 결과가 나옵니다."; }
+            quiet = played && !GameWatch.Running ? quiet + 1 : 0;
+            if (quiet < GameEndSeconds) return;
+            StopSensors();
+            await Guard(Analyze);
+        }
+
+        void StopSensors()
+        {
+            sensors?.Dispose(); sensors = null;
+            gpu?.Dispose(); gpu = null;
+            GameWatch.Stay = false;
+        }
+
+        bool ConfirmBasic() => MessageBox.Show(this,
+            "계정이 정지될 수 있습니다.\n\n"
+            + "기본 모드는 배그를 하는 동안에도 이 프로그램이 켜져 있습니다. KRAFTON은 허용하지 않은 프로그램을 이름이나 형태와 상관없이 제재한다고 밝히고 있고, 이 프로그램은 KRAFTON이나 BattlEye의 승인을 받지 않았습니다. 정지되어도 이 프로그램이 풀어 드릴 수 없습니다.\n\n"
+            + "위험을 줄이려고 게임을 열거나 읽거나 바꾸지 않고, 화면 위에 아무것도 띄우지 않으며, Windows와 그래픽 드라이버가 알려 주는 온도와 전력만 읽습니다. 그래도 위험이 없어지는 것은 아닙니다.\n\n"
+            + "정지가 걱정되면 [아니요]를 누르고 안전 모드를 쓰세요.\n\n위험을 알고 기본 모드로 시작할까요?",
+            "기본 모드: 정지 위험", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+
+        void TestMemory()
+        {
+            if (MessageBox.Show(this, "Windows 메모리 진단을 엽니다. 램이 불량인지 검사하며, PC가 다시 시작되고 수십 분 걸릴 수 있습니다.\n\n열려 있는 작업을 먼저 저장하세요. 검사가 끝난 뒤 이 프로그램으로 다시 점검하면 결과에 나옵니다.\n\n열까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { using (Process.Start(Path.Combine(Environment.SystemDirectory, "mdsched.exe"))) { } }
+            catch (Win32Exception e) { MessageBox.Show(this, "Windows 메모리 진단을 열지 못했습니다.\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        }
+
         void Show(Step next, string heading, string text, string button, bool enabled = true)
         {
             step = next; title.Text = heading; status.Text = text; action.Text = button; action.Enabled = enabled;
             action.BackColor = enabled ? Color.FromArgb(27, 100, 190) : Color.FromArgb(150, 150, 150);
             openReport.Visible = openFolder.Visible = report != null && (next == Step.Done || next == Step.Fixed);
-            undo.Visible = next != Step.Working && next != Step.Started && fixer.CanUndo;
+            basic.Visible = next == Step.Ready;
+            memoryTest.Visible = next == Step.Ready || next == Step.Done || next == Step.Fixed;
+            undo.Visible = memoryTest.Visible && fixer.CanUndo;
         }
 
         void ShowReady()
         {
-            details.Text = "1. 아래 버튼을 누르면 이 프로그램은 저절로 닫힙니다.\n2. 배그를 켜고 평소처럼 한 판 한 뒤, 배그를 끕니다.\n3. 이 프로그램을 다시 열면 원인과 해결 방법이 나옵니다.\n\n게임하는 동안 이 프로그램은 꺼져 있습니다.\n그동안의 기록은 Windows에 원래 있는 기능이 맡습니다.";
-            Show(Step.Ready, "프레임이 왜 떨어지는지 찾아 드립니다", "배그를 켜기 전에 눌러 주세요.", "점검 시작");
+            StopSensors();
+            details.Clear();
+            Append("안전 모드 (추천)\n", FontStyle.Bold);
+            Append("배그를 하는 동안 이 프로그램은 꺼져 있고, Windows에 원래 있는 기능이 기록합니다. 배그를 끈 뒤 이 프로그램을 다시 열면 원인과 해결 방법이 나옵니다.\n\n", FontStyle.Regular);
+            Append("기본 모드 (정지 위험 있음)\n", FontStyle.Bold);
+            Append("배그를 하는 동안에도 켜져 있어 그래픽카드 온도와 전력까지 기록합니다. 배그를 끄면 저절로 결과가 나옵니다. 더 정확하지만 계정이 정지될 수 있습니다.", FontStyle.Regular);
+            Show(Step.Ready, "프레임이 왜 떨어지는지 찾아 드립니다", "배그를 켜기 전에 눌러 주세요.", "안전 모드로 점검");
         }
 
         async Task OnAction()
         {
-            if (step == Step.Ready) await Guard(StartRecording);
+            if (step == Step.Ready) await Guard(() => StartRecording(false));
+            else if (step == Step.Recording) await Guard(Cancel);
             else if (step == Step.Started) Close();
             else if (step == Step.Done && fixes.Count > 0) await Guard(() => { ApplyFixes(); return Task.CompletedTask; });
             else if (step == Step.Done || step == Step.Fixed) { report = null; ShowReady(); }
@@ -119,11 +169,31 @@ namespace FrameDropChecker
             }
         }
 
-        async Task StartRecording()
+        async Task Cancel()
         {
+            if (GameWatch.Running) { status.Text = "배그가 켜져 있습니다. 배그를 끄면 저절로 결과가 나옵니다."; return; }
+            StopSensors();
+            if (played) { await Analyze(); return; }
+            Show(Step.Working, "기록을 지우고 있습니다", "잠시만 기다려 주세요.", "정리 중", false);
+            await Task.Run(() => recorder.Discard());
+            ShowReady();
+        }
+
+        async Task StartRecording(bool stay)
+        {
+            GameWatch.Stay = stay;
             details.Text = "";
             Show(Step.Working, "점검을 준비하고 있습니다", "몇 초 걸립니다. 배그는 아직 켜지 마세요.", "준비 중", false);
-            await Task.Run(() => recorder.Start());
+            string sensorFile = await Task.Run(() => recorder.Start());
+            if (stay)
+            {
+                played = false; quiet = 0;
+                gpu = new GpuSensor();
+                sensors = new SensorLog(sensorFile, gpu.Read);
+                details.Text = $"배그를 끄면 저절로 결과가 나옵니다. 이 창은 그대로 두거나 최소화하세요.\n\n도중에 이 창을 닫으면 그래픽카드 온도와 전력 기록만 멈추고, 나머지는 안전 모드처럼 계속 기록됩니다. 그때는 배그를 끈 뒤 이 프로그램을 다시 여세요.\n\n기록은 최대 {WindowsRecorder.MaximumHours}시간까지 됩니다. PC를 끄거나 다시 시작하면 기록이 끊깁니다.";
+                Show(Step.Recording, "이제 배그를 하세요 (기본 모드)", "준비가 끝났습니다. 배그를 켜 주세요.", "기록 그만하기");
+                return;
+            }
             closeIn = CloseAfterSeconds;
             details.Text = $"배그를 끈 뒤 바탕 화면의 [프레임 점검기]를 다시 열면 결과가 나옵니다.\n\n기록은 최대 {WindowsRecorder.MaximumHours}시간까지 됩니다. PC를 끄거나 다시 시작하면 기록이 끊깁니다.";
             Show(Step.Started, "이제 배그를 하세요", "준비가 끝났습니다. 이 프로그램은 저절로 닫힙니다.", $"닫기 ({closeIn}초 뒤 저절로 닫힘)");
@@ -146,7 +216,7 @@ namespace FrameDropChecker
                 bool retry = error != null && recorder.KeepForRetry();
                 if (error != null) session.Problem = error;
                 if (retry) session.Todo = "프로그램을 닫았다가 다시 열어 주세요. 같은 기록을 한 번 더 읽어 봅니다.";
-                all = ReportWriter.Sort(DipAnalyzer.Describe(session, found).Concat(found));
+                all = ReportWriter.Sort(DipAnalyzer.Describe(session, found).Concat(DipAnalyzer.DescribeHardware(samples)).Concat(found));
                 report = Save(ReportWriter.Build(facts, all, samples, session), samples);
                 if (!retry) recorder.Discard();     // 정리에 실패해도 결과는 보여 준다.
                 fixes = fixer.Plan(facts);

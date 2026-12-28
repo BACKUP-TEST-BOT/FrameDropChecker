@@ -38,7 +38,7 @@ namespace FrameDropChecker.Tests
         public static IEnumerable<object[]> CauseCases() => new (string, Action<Sample>)[]
         {
             ("gpu", s => s.Gpu = 99), ("mixed", s => s.Gpu = 90), ("unknown", s => s.Gpu = null), ("cpu-throttle", s => s.CpuLimit = 60), ("memory", s => s.MemoryFreeMB = 400),
-            ("disk", s => s.DiskReadMs = 80), ("background", s => { s.OtherCpu = 40; s.TopProgram = "MsMpEng"; s.TopCpu = 35; }), ("driver", s => s.DriverTime = 12), ("video-memory", s => s.VideoMemoryMB = 11900)
+            ("gpu-heat", s => s.GpuHot = true), ("gpu-power", s => s.GpuPowerCut = true), ("disk", s => s.DiskReadMs = 80), ("background", s => { s.OtherCpu = 40; s.TopProgram = "MsMpEng"; s.TopCpu = 35; }), ("driver", s => s.DriverTime = 12), ("video-memory", s => s.VideoMemoryMB = 11900)
         }.Select(x => new object[] { x.Item1, x.Item2 });
 
         [Theory, MemberData(nameof(CauseCases))] public void 급락_순간에만_나타난_변화를_원인으로_고른다(string expected, Action<Sample> change)
@@ -158,6 +158,21 @@ namespace FrameDropChecker.Tests
 
         [Fact] public void 값이_모두_비어도_멈추지_않는다()
         { var all = Enumerable.Range(0, 200).Select(i => new Sample { Time = Start.AddSeconds(i), Game = true, Foreground = true, Fps = i > 100 && i < 110 ? 40 + i % 5 : 200 }).ToList(); Assert.Equal("unknown", Run(all).MainCause); }
+
+        static List<Finding> Hardware(Action<Sample> all, Action<Sample> some = null) { var list = Match(300); foreach (var s in list) all(s); foreach (var s in list.Skip(100).Take(60)) some?.Invoke(s); return DipAnalyzer.DescribeHardware(list); }
+
+        [Fact] public void 그래픽카드가_뜨거워_느려지면_급락이_없어도_알린다()
+        { var x = Hardware(s => { s.GpuTemp = 70; s.GpuHot = false; }, s => { s.GpuTemp = 88; s.GpuHot = true; }).Single(f => f.Id == "gpu-heat"); Assert.Equal(Level.Critical, x.Level); Assert.Contains("88도", x.Evidence); }
+
+        [Fact] public void 전력이_끊겨_느려지면_케이블과_파워를_알린다()
+        { var x = Hardware(s => { s.GpuTemp = 60; s.GpuPowerCut = false; }, s => s.GpuPowerCut = true).Single(f => f.Id == "gpu-power"); Assert.Equal(Level.Critical, x.Level); Assert.Contains("파워", x.Todo); }
+
+        [Fact] public void 온도와_전력이_정상이면_값을_보여_준다()
+        { var x = Hardware(s => { s.GpuTemp = 65; s.GpuHot = false; s.GpuPowerCut = false; s.GpuPowerPercent = 80; }).Single(f => f.Id == "gpu-sensor"); Assert.Equal(Level.Good, x.Level); Assert.Contains("65도", x.Evidence); Assert.Contains("80%", x.Evidence); }
+
+        [Fact] public void 온도_기록이_없으면_정상이라고_하지_않는다() => Assert.Equal(Level.Unknown, Hardware(s => { }).Single(f => f.Id == "gpu-sensor").Level);
+        [Fact] public void 게임_중_CPU가_계속_느려져_있으면_알린다() => Assert.Equal(Level.Warning, Hardware(s => { }, s => s.CpuLimit = 70).Single(f => f.Id == "cpu-speed").Level);
+        [Fact] public void 게임을_하지_않은_기록으로_부품을_판단하지_않는다() => Assert.Empty(DipAnalyzer.DescribeHardware(new List<Sample> { new Sample { GpuTemp = 95, GpuHot = true } }));
 
         static Finding Memory(Action<Sample> change, params Finding[] facts) { var all = Match(300); Dip(all, 100, 15, change); return DipAnalyzer.Describe(Run(all), facts)[0]; }
 

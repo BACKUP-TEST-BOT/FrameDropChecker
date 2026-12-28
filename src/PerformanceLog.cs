@@ -36,6 +36,7 @@ namespace FrameDropChecker
         public static readonly Dictionary<string, string> English = new Dictionary<string, string>
         {
             ["core"] = @"\Processor Information(*)\% Processor Time", ["performance"] = @"\Processor Information(_Total)\% Processor Performance", ["limit"] = @"\Processor Information(_Total)\% Performance Limit",
+            ["cpupower"] = @"\Energy Meter(*)\Power",
             ["dpc"] = @"\Processor Information(_Total)\% DPC Time", ["interrupt"] = @"\Processor Information(_Total)\% Interrupt Time", ["process"] = @"\Process(*)\% Processor Time", ["memory"] = @"\Process(*)\Working Set - Private",
             ["gpu"] = @"\GPU Engine(*engtype_3D)\Utilization Percentage", ["vram"] = @"\GPU Adapter Memory(*)\Dedicated Usage",
             ["free"] = @"\Memory\Available MBytes", ["commit"] = @"\Memory\% Committed Bytes In Use", ["pages"] = @"\Memory\Pages Input/sec",

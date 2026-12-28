@@ -88,7 +88,8 @@ namespace FrameDropChecker
                 {
                     part[0].Time.ToString("HH:mm:ss"), session.Events.Any(e => e.Start <= part.Last().Time && e.End >= part[0].Time) ? 1 : 0,
                     low == null ? null : (object)Math.Round(low.Value), Average(s => s.Gpu), Average(s => s.CoreMax), Average(s => s.OtherCpu),
-                    Average(s => s.MemoryFreeMB, 1024), Average(s => s.VideoMemoryMB, 1024), Average(s => s.DiskReadMs)
+                    Average(s => s.MemoryFreeMB, 1024), Average(s => s.VideoMemoryMB, 1024), Average(s => s.DiskReadMs),
+                    Average(s => s.GpuTemp), Average(s => s.GpuPowerPercent), Average(s => s.CpuPowerWatts)
                 });
             }
             return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(points).Replace("<", "\\u003c");

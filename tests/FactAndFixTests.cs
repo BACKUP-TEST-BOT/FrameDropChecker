@@ -13,7 +13,7 @@ namespace FrameDropChecker.Tests
         {
             CpuName = "AMD Ryzen 7 7800X3D", MemoryGB = 31.8, PageFileMB = 4096, UptimeDays = 1, DiskType = "SSD", DiskHealthy = true, DiskFreeGB = 300, DiskFreePercent = 40, GamePath = @"C:\Steam\TslGame.exe",
             Memory = { new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 }, new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 } }, Gpus = { new Gpu { Name = "RTX", Hz = 240, DriverDate = DateTime.Now } },
-            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = 0, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0,
+            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = new Dictionary<string, int>(), MemoryTestPassed = true, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0,
             GameSettings = new Dictionary<string, string> { ["InGameFrameRateLimitType"] = "Customizable", ["InGameCustomFrameRateLimit"] = "239.98" }
         };
         static Level? Of(SystemFacts f, string id) => FactRules.Evaluate(f).FirstOrDefault(x => x.Id == id)?.Level;
@@ -27,12 +27,27 @@ namespace FrameDropChecker.Tests
 
         [Fact] public void 문제가_있는_구성을_찾는다()
         {
-            var f = Healthy(); f.Memory.RemoveAt(0); f.Memory[0].Speed = 4800; f.DiskType = "HDD"; f.HardwareErrors = 3; f.BackgroundCapture = new RegistryState { Exists = true, Value = 1 };
+            var f = Healthy(); f.Memory.RemoveAt(0); f.Memory[0].Speed = 4800; f.DiskType = "HDD"; f.HardwareErrors["CPU"] = 3; f.BackgroundCapture = new RegistryState { Exists = true, Value = 1 };
             Assert.Equal(Level.Critical, Of(f, "memory-speed")); Assert.Equal(Level.Critical, Of(f, "memory-single")); Assert.Equal(Level.Critical, Of(f, "disk-hdd")); Assert.Equal(Level.Critical, Of(f, "hardware-errors")); Assert.Equal(Level.Warning, Of(f, "capture"));
         }
 
         [Fact] public void 절반으로_보고된_메모리_속도는_정상이다() { var f = Healthy(); foreach (var m in f.Memory) m.Speed = 3000; Assert.Null(Of(f, "memory-speed")); }
         [Fact] public void 아무것도_읽지_못해도_확인_못_함으로_알린다() { var r = FactRules.Evaluate(new SystemFacts()); Assert.DoesNotContain(r, x => x.Level == Level.Critical || x.Level == Level.Warning); Assert.True(r.Count(x => x.Level == Level.Unknown) >= 6); }
+    }
+
+    public class HardwareErrorTests
+    {
+        static Finding Check(string id, Action<SystemFacts> change) { var f = new SystemFacts(); change(f); return FactRules.Evaluate(f).Single(x => x.Id == id); }
+
+        [Theory, InlineData(19, "CPU"), InlineData(18, "CPU"), InlineData(47, "메모리"), InlineData(46, "메모리"), InlineData(17, "PCIe 장치"), InlineData(1, "종류를 알 수 없는 부품")]
+        public void 오류_번호로_부품을_가린다(int id, string part) => Assert.Equal(part, FactRules.HardwarePart(id));
+
+        [Fact] public void 메모리_오류이면_램을_확인하라고_한다()
+        { var x = Check("hardware-errors", f => f.HardwareErrors = new Dictionary<string, int> { ["메모리"] = 2, ["CPU"] = 1 }); Assert.Equal(Level.Critical, x.Level); Assert.Contains("메모리 2건", x.Evidence); Assert.Contains("CPU 1건", x.Evidence); Assert.Contains("램 검사", x.Todo); }
+
+        [Fact] public void 바로잡힌_PCIe_오류만_있으면_덜_심각하게_알린다() => Assert.Equal(Level.Warning, Check("hardware-errors", f => f.HardwareErrors = new Dictionary<string, int> { ["PCIe 장치"] = 5 }).Level);
+        [Fact] public void 램_검사에서_오류가_나오면_먼저_해결하게_한다() => Assert.Equal(Level.Critical, Check("memory-test", f => f.MemoryTestPassed = false).Level);
+        [Fact] public void 램_검사를_한_적이_없으면_정상이라고_하지_않는다() => Assert.Equal(Level.Unknown, Check("memory-test", f => { }).Level);
     }
 
     public class GpuErrorTests

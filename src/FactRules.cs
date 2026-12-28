@@ -29,6 +29,9 @@ namespace FrameDropChecker
             ("은행·공공기관 보안 프로그램", new[] { "CKAgent", "nosstarter.npe", "ASDSvc", "I3GProc", "I3GMainSvc", "veraport", "veraport-x64", "TouchEnNxKey", "delfino", "AnySign4PC" })
         };
 
+        const string Pcie = "PCIe 장치";
+        internal static string HardwarePart(int id) => id == 18 || id == 19 || id == 20 ? "CPU" : id == 46 || id == 47 ? "메모리" : id == 17 ? Pcie : "종류를 알 수 없는 부품";
+
         public static List<Finding> Evaluate(SystemFacts f)
         {
             var r = new List<Finding>();
@@ -65,7 +68,19 @@ namespace FrameDropChecker
                 if (f.DiskFreeGB < 20 || f.DiskFreePercent < 10) Add(Level.Warning, "disk-free", "배그 드라이브의 빈 공간이 부족합니다", $"남은 공간은 {f.DiskFreeGB:0}GB입니다.", "빈 공간을 15% 이상 확보하세요.");
             }
 
-            Events(f.HardwareErrors, Level.Critical, "hardware-errors", "하드웨어 오류 기록", "CPU와 메모리의 오버클럭이나 언더볼팅을 기본값으로 돌리고, 계속 늘어나면 부품 점검을 받으세요.");
+            if (f.HardwareErrors == null) Add(Level.Unknown, "hardware-errors", "하드웨어 오류 기록", "Windows 기록을 읽지 못했습니다.");
+            else if (f.HardwareErrors.Count == 0) Add(Level.Good, "hardware-errors", "하드웨어 오류 기록", "최근 14일 동안 없습니다.");
+            else
+            {
+                bool Has(string part) => f.HardwareErrors.ContainsKey(part);
+                // PCIe 오류는 대부분 Windows가 바로잡은 것이라 그것만으로 고장이라고 보지 않는다.
+                bool minor = f.HardwareErrors.Keys.All(x => x == Pcie);
+                Add(minor ? Level.Warning : Level.Critical, "hardware-errors", "하드웨어 오류 기록이 있습니다", "최근 14일 동안 " + string.Join(", ", f.HardwareErrors.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}건")) + "입니다.",
+                    (minor ? "" : "CPU와 메모리의 오버클럭이나 언더볼팅을 기본값으로 돌리세요. ") + (Has("메모리") ? "[램 검사하기]로 램이 불량인지 확인하세요. " : "") + (Has(Pcie) ? "그래픽카드와 SSD를 다시 꽂고 메인보드 칩셋 드라이버를 새로 설치하세요. " : "") + "계속 늘어나면 부품 점검을 받으세요.");
+            }
+            if (f.MemoryTestPassed == null) Add(Level.Unknown, "memory-test", "램 불량 검사", "Windows 메모리 진단을 한 기록이 없습니다.", "게임이 튕기거나 블루스크린이 뜬 적이 있으면 [램 검사하기]를 누르세요.");
+            else if (f.MemoryTestPassed == true) Add(Level.Good, "memory-test", "램 불량 검사", "마지막 Windows 메모리 진단에서 오류가 없었습니다.");
+            else Add(Level.Critical, "memory-test", "램 검사에서 오류가 나왔습니다", "마지막 Windows 메모리 진단에서 하드웨어 오류가 발견됐습니다.", "XMP/EXPO를 끄고 다시 검사하세요. 그래도 나오면 램을 1개씩만 꽂고 검사해 불량인 것을 찾아 교환하세요.");
             Events(f.CpuLimitEvents, Level.Warning, "cpu-limit-events", "CPU 속도가 강제로 제한된 기록", "CPU 쿨러 장착, 먼지, BIOS 전력 제한을 확인하세요. 노트북이면 정품 충전기를 연결하세요.");
             const string gpuErrors = "그래픽 드라이버 오류 기록";
             if (f.GpuErrors > 0)

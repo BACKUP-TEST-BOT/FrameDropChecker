@@ -20,7 +20,13 @@ namespace FrameDropChecker
         static readonly string[] GameProcesses = { "TslGame", "TslGame_BE", "TslGame_UC", "ExecPubg", "BEService", "BEService_x64", "BEService_pubg" };
 
         // 프로세스 목록의 이름만 본다. 게임 프로세스를 열지 않는다.
-        public static bool IsGameRunning() => ProcessNames().Any(n => GameProcesses.Contains(n, StringComparer.OrdinalIgnoreCase));
+        public static bool IsGameRunning() => IsGameRunning(out _);
+        public static bool IsGameRunning(out bool playing)
+        {
+            var found = ProcessNames().Where(n => GameProcesses.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
+            playing = found.Contains("TslGame", StringComparer.OrdinalIgnoreCase);
+            return found.Count > 0;
+        }
 
         static List<string> ProcessNames()
         {
@@ -77,7 +83,8 @@ namespace FrameDropChecker
             f.BackgroundCapture = Get(user.Root, CaptureKey, "HistoricalCaptureEnabled");
             f.GameMode = Get(user.Root, GameBarKey, "AutoGameModeEnabled");
             if (f.GamePath != null) f.GpuPreference = Get(user.Root, GpuKey, f.GamePath);
-            f.HardwareErrors = CountEvents("Microsoft-Windows-WHEA-Logger");
+            f.HardwareErrors = ReadEvents("Microsoft-Windows-WHEA-Logger")?.GroupBy(x => FactRules.HardwarePart(int.Parse(x.Source.Split(' ').Last()))).ToDictionary(g => g.Key, g => g.Count());
+            f.MemoryTestPassed = LastMemoryTest();
             f.CpuLimitEvents = CountEvents("Microsoft-Windows-Kernel-Processor-Power", 37);
             var gpuErrors = new[] { ReadEvents("Display", 4101), ReadEvents("nvlddmkm", 13, 14, 153), ReadEvents("amdwddmg"), ReadEvents("amdkmdag") };
             if (gpuErrors.All(x => x != null)) f.SetGpuErrors(gpuErrors.SelectMany(x => x).ToList());
@@ -173,6 +180,14 @@ namespace FrameDropChecker
                 if (m.Success) map[m.Groups[1].Value] = m.Groups[2].Value.Trim();
             }
             return map;
+        }
+
+        // Windows 메모리 진단은 다시 시작한 뒤 결과를 1101·1201(정상), 1102·1202(오류)로 남긴다.
+        static bool? LastMemoryTest()
+        {
+            var query = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='Microsoft-Windows-MemoryDiagnostics-Results'] and (EventID=1101 or EventID=1102 or EventID=1201 or EventID=1202)]]") { ReverseDirection = true };
+            try { using (var reader = new EventLogReader(query)) using (var e = reader.ReadEvent()) return e == null ? (bool?)null : e.Id == 1101 || e.Id == 1201; }
+            catch (Exception e) when (e is EventLogException || e is UnauthorizedAccessException) { Trace.WriteLine(e); return null; }
         }
 
         internal static string VendorOf(string driver)

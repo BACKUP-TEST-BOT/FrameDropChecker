@@ -86,6 +86,9 @@ namespace FrameDropChecker
             if (cores.Count > 0) s.CoreMax = Math.Min(100, cores.Max(x => x.Value));
             foreach (var x in row.All("core")) if (x.Key == "_Total") s.CpuTotal = x.Value;
             s.CpuPerformance = row.First("performance"); s.CpuLimit = row.First("limit");
+            // CPU 전력은 이 값을 알려 주는 PC에서만 나온다. 단위는 밀리와트이다.
+            var packages = row.All("cpupower").Where(x => x.Key.EndsWith("_PKG", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (packages.Count > 0) s.CpuPowerWatts = packages.Sum(x => x.Value) / 1000;
             s.DriverTime = row.First("dpc") + row.First("interrupt");
 
             bool Own(string name) => name.StartsWith(gameName, StringComparison.OrdinalIgnoreCase);
@@ -128,8 +131,9 @@ namespace FrameDropChecker
                 ("시각", s => s.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)), ("배그", s => s.Game ? 1 : 0), ("앞에 있음", s => s.Foreground ? 1 : 0),
                 ("프레임", s => s.Fps), ("가장 긴 프레임(ms)", s => s.WorstMs), ("CPU(%)", s => s.CpuTotal), ("가장 바쁜 코어(%)", s => s.CoreMax), ("CPU 속도(%)", s => s.CpuPerformance), ("CPU 속도 제한(%)", s => s.CpuLimit),
                 ("배그 CPU(%)", s => s.GameCpu), ("다른 프로그램 CPU(%)", s => s.OtherCpu), ("가장 바쁜 프로그램", s => s.TopProgram), ("그 프로그램 CPU(%)", s => s.TopCpu), ("드라이버(%)", s => s.DriverTime),
-                ("그래픽카드(%)", s => s.Gpu), ("그래픽 메모리(MB)", s => s.VideoMemoryMB), ("남은 메모리(MB)", s => s.MemoryFreeMB), ("배그 메모리(MB)", s => s.GameMemoryMB), ("메모리를 많이 쓴 프로그램", s => s.TopMemoryProgram), ("그 프로그램 메모리(MB)", s => s.TopMemoryMB), ("커밋(%)", s => s.CommitPercent), ("페이지 입력", s => s.PagesIn), ("읽기 시간(ms)", s => s.DiskReadMs), ("읽기(MB/s)", s => s.DiskReadMBs)
+                ("그래픽카드(%)", s => s.Gpu), ("그래픽 메모리(MB)", s => s.VideoMemoryMB), ("그래픽카드 온도", s => s.GpuTemp), ("그래픽카드 전력(%)", s => s.GpuPowerPercent), ("그래픽카드 전력(W)", s => s.GpuPowerWatts), ("그래픽카드 속도(MHz)", s => s.GpuClock), ("열로 느려짐", s => Flag(s.GpuHot)), ("전력으로 느려짐", s => Flag(s.GpuPowerCut)), ("CPU 전력(W)", s => s.CpuPowerWatts), ("남은 메모리(MB)", s => s.MemoryFreeMB), ("배그 메모리(MB)", s => s.GameMemoryMB), ("메모리를 많이 쓴 프로그램", s => s.TopMemoryProgram), ("그 프로그램 메모리(MB)", s => s.TopMemoryMB), ("커밋(%)", s => s.CommitPercent), ("페이지 입력", s => s.PagesIn), ("읽기 시간(ms)", s => s.DiskReadMs), ("읽기(MB/s)", s => s.DiskReadMBs)
             };
+            object Flag(bool? v) => v == null ? null : (object)(v.Value ? 1 : 0);
             string Cell(object v) => v is double d ? Math.Round(d, 2).ToString(CultureInfo.InvariantCulture) : Convert.ToString(v, CultureInfo.InvariantCulture).Replace(',', ' ').Replace('"', ' ');
             using (var writer = new StreamWriter(path, false, new UTF8Encoding(true)))
             {

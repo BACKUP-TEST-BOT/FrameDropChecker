@@ -35,6 +35,8 @@ namespace FrameDropChecker
         static readonly (string Id, Func<Sample, double?, bool?> Test)[] Causes =
         {
             ("cpu-throttle", (s, v) => s.CpuLimit == null && s.CpuPerformance == null ? (bool?)null : s.CpuLimit < 95 || s.CpuPerformance < 95 && s.CpuTotal > 30),
+            ("gpu-heat", (s, v) => s.GpuHot),
+            ("gpu-power", (s, v) => s.GpuPowerCut),
             ("memory", (s, v) => s.MemoryFreeMB == null ? (bool?)null : s.MemoryFreeMB < 1000 || s.CommitPercent > 92 || s.PagesIn > 2000 && s.MemoryFreeMB < 2000),
             ("disk", (s, v) => s.DiskReadMs == null ? (bool?)null : s.DiskReadMs > 25 && s.DiskReadMBs >= 0.5),
             ("background", (s, v) => s.OtherCpu == null ? (bool?)null : s.OtherCpu > 15),
@@ -207,6 +209,8 @@ namespace FrameDropChecker
             switch (id)
             {
                 case "cpu-throttle": return "CPU 속도가 강제로 낮아짐";
+                case "gpu-heat": return "그래픽카드가 뜨거워 속도를 낮춤";
+                case "gpu-power": return "그래픽카드에 전력이 모자람";
                 case "memory": return "메모리 부족";
                 case "disk": return "저장장치에서 읽는 속도가 느림";
                 case "background": return "다른 프로그램이 CPU를 많이 씀";
@@ -224,6 +228,8 @@ namespace FrameDropChecker
             switch (id)
             {
                 case "cpu-throttle": return "CPU 쿨러와 서멀구리스, BIOS 전력 제한을 확인하고 전원 설정을 고성능으로 바꾸세요.";
+                case "gpu-heat": return HeatTodo;
+                case "gpu-power": return PowerTodo;
                 case "memory":
                     // 남은 메모리는 넉넉한데 걸렸다면 용량이 아니라 가상 메모리를 합친 한도가 찬 것이다.
                     if (lowestMemoryMB >= 2000) return "시스템 고급 설정 > 성능 > 가상 메모리에서 자동 관리를 켜고 PC를 다시 시작하세요.";
@@ -241,6 +247,36 @@ namespace FrameDropChecker
                 case "mixed": return "배그 그래픽 옵션을 모두 매우 낮음으로 바꾸고 다시 점검해 비교하세요.";
                 default: return "그래픽카드 사용률이 기록되지 않아 원인을 가르지 못했습니다. PC를 다시 시작한 뒤 한 번 더 점검하세요.";
             }
+        }
+
+        const string HeatTodo = "그래픽카드 팬이 도는지, 먼지가 쌓였는지, 케이스에 바람이 통하는지 확인하세요. 오래 쓴 카드라면 서멀구리스를 새로 바르고 오버클럭은 끄세요.";
+        const string PowerTodo = "그래픽카드 보조전원 케이블을 뺐다가 끝까지 다시 꽂고, 한 줄에서 갈라진 케이블 대신 따로 된 케이블을 쓰세요. 그래도 같으면 파워 용량과 상태를 점검받으세요.";
+
+        /// <summary>급락과 상관없이, 게임하는 동안 부품이 정상으로 돌았는지 본다.</summary>
+        public static List<Finding> DescribeHardware(IReadOnlyList<Sample> samples)
+        {
+            var r = new List<Finding>();
+            var game = samples.Where(s => s.Game).ToList();
+            if (game.Count < MinimumPlaySeconds) return r;
+            string Time(int seconds) => seconds >= 60 ? $"{seconds / 60}분 {seconds % 60}초" : $"{seconds}초";
+
+            int slow = game.Count(s => s.CpuLimit < 95);
+            string cpuPower = game.Average(s => s.CpuPowerWatts) is double w ? $" CPU 전력은 평균 {w:0}W입니다." : "";
+            if (slow >= game.Count * 0.05) r.Add(new Finding(Level.Warning, "cpu-speed", "게임 중 CPU 속도가 강제로 낮아졌습니다", $"게임한 {Time(game.Count)} 중 {Time(slow)} 동안 열이나 전력 제한에 걸렸습니다." + cpuPower, "CPU 쿨러 장착, 먼지, 서멀구리스와 BIOS 전력 제한을 확인하세요."));
+            else if (game.Any(s => s.CpuLimit != null)) r.Add(new Finding(Level.Good, "cpu-speed", "게임 중 CPU 속도", "열이나 전력 때문에 느려진 구간이 거의 없습니다." + cpuPower));
+
+            if (game.All(s => s.GpuTemp == null))
+            {
+                r.Add(new Finding(Level.Unknown, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", "기록이 없습니다. 안전 모드에서는 기록하지 않습니다.", "그래픽카드가 의심되면 기본 모드로 점검하세요. 기본 모드는 계정이 정지될 위험이 있습니다."));
+                return r;
+            }
+            int hot = game.Count(s => s.GpuHot == true), cut = game.Count(s => s.GpuPowerCut == true);
+            string values = $"온도는 평균 {game.Average(s => s.GpuTemp):0}도, 최고 {game.Max(s => s.GpuTemp):0}도입니다."
+                + (game.Average(s => s.GpuPowerPercent) is double p ? $" 전력은 한도의 평균 {p:0}%, 최고 {game.Max(s => s.GpuPowerPercent):0}%입니다." : "");
+            if (hot >= game.Count * 0.05) r.Add(new Finding(Level.Critical, "gpu-heat", "그래픽카드가 뜨거워 속도를 낮췄습니다", $"게임한 {Time(game.Count)} 중 {Time(hot)} 동안 그랬습니다. " + values, HeatTodo));
+            if (cut >= 3) r.Add(new Finding(Level.Critical, "gpu-power", "그래픽카드에 전력이 제대로 들어오지 않습니다", $"게임한 {Time(game.Count)} 중 {Time(cut)} 동안 전력 문제로 속도를 낮췄습니다. " + values, PowerTodo));
+            if (r.All(x => x.Id != "gpu-heat" && x.Id != "gpu-power")) r.Add(new Finding(Level.Good, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", values));
+            return r;
         }
 
         public static List<Finding> Describe(SessionResult s, IReadOnlyList<Finding> facts)
