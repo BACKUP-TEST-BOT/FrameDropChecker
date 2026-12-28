@@ -34,6 +34,32 @@ namespace FrameDropChecker.Tests
         [Fact] public void 아무것도_읽지_못해도_확인_못_함으로_알린다() { var r = FactRules.Evaluate(new SystemFacts()); Assert.DoesNotContain(r, x => x.Level == Level.Critical || x.Level == Level.Warning); Assert.True(r.Count(x => x.Level == Level.Unknown) >= 6); }
     }
 
+    public class SummaryTests
+    {
+        static Finding F(Level level, string id) => new Finding(level, id, id, "");
+        static string[] Ids(params Finding[] all) => ReportWriter.Summary(ReportWriter.Sort(all)).Select(x => x.Id).ToArray();
+
+        [Fact] public void 램_검사가_정상이면_결과_화면에도_보인다() =>
+            Assert.Equal(new[] { "session", "memory-test" }, Ids(F(Level.Good, "disk"), F(Level.Good, "memory-test"), F(Level.Good, "session")));
+
+        [Fact] public void 문제가_많아도_램_검사_오류는_빠지지_않는다()
+        {
+            var many = Enumerable.Range(1, 6).Select(i => F(Level.Critical, "p" + i)).ToList(); many.Add(F(Level.Critical, "memory-test"));
+            Assert.Equal(new[] { "p1", "p2", "p3", "p4", "p5", "memory-test" }, Ids(many.ToArray()));
+        }
+
+        [Fact] public void 램_검사_오류를_두_번_보이지_않는다() => Assert.Equal(new[] { "memory-test", "session" }, Ids(F(Level.Critical, "memory-test"), F(Level.Good, "session")));
+        [Theory, InlineData(true), InlineData(false)]
+        public void 램_검사_결과에_검사한_날짜가_나온다(bool passed)
+        {
+            var f = new SystemFacts { MemoryTestPassed = passed, MemoryTestAt = new DateTime(2026, 3, 5, 23, 10, 0) };
+            Assert.Contains("2026-03-05", FactRules.Evaluate(f).Single(x => x.Id == "memory-test").Evidence);
+        }
+
+        [Fact] public void 램을_검사한_적이_없으면_보이지_않는다() => Assert.Equal(new[] { "session" }, Ids(F(Level.Unknown, "memory-test"), F(Level.Good, "session")));
+        [Fact] public void 문제가_없으면_참고_항목을_세_개까지_보인다() => Assert.Equal(new[] { "a", "b", "c" }, Ids(F(Level.Info, "a"), F(Level.Info, "b"), F(Level.Info, "c"), F(Level.Info, "d"), F(Level.Good, "disk")));
+    }
+
     public class HardwareErrorTests
     {
         static Finding Check(string id, Action<SystemFacts> change) { var f = new SystemFacts(); change(f); return FactRules.Evaluate(f).Single(x => x.Id == id); }

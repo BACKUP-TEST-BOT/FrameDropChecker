@@ -17,6 +17,15 @@ namespace FrameDropChecker
 
         public static List<Finding> Sort(IEnumerable<Finding> all) => all.OrderBy(x => (int)x.Level).ToList();
 
+        /// <summary>결과 화면에 보일 항목. 램 검사는 사람이 직접 시킨 일이므로, 정상이거나 다른 문제가 많아도 결과를 보인다.</summary>
+        public static List<Finding> Summary(IReadOnlyList<Finding> all)
+        {
+            var shown = all.Where(x => x.Level == Level.Critical || x.Level == Level.Warning || x.Id == "session").Take(5).ToList();
+            if (shown.Count == 0) shown = all.Where(x => x.Level == Level.Info).Take(3).ToList();
+            shown.AddRange(all.Where(x => x.Id == "memory-test" && x.Level != Level.Unknown && !shown.Contains(x)).ToList());
+            return shown;
+        }
+
         public static string Headline(IReadOnlyList<Finding> all)
         {
             var first = Sort(all).FirstOrDefault(x => x.Level == Level.Critical || x.Level == Level.Warning);

@@ -21,10 +21,20 @@ namespace FrameDropChecker
 
         readonly UserContext user;
         readonly SettingFixer fixer;
-        readonly Label title = new WordLabel(), status = new WordLabel();
-        readonly WordBox details = new WordBox();
-        readonly Button action = new Button(), basic = new Button();
+        /// <summary>화면 양옆 여백.</summary>
+        internal const int Side = 44;
+        // LinkLabel은 글자 양옆을 조금 비우므로, 그만큼 밖으로 밀어 다른 글과 끝을 맞춘다.
+        const int LinkInset = 3;
+        readonly WordLabel title = new WordLabel(), status = new WordLabel(), risk = new WordLabel();
+        readonly Wave wave = new Wave();
+        readonly FrameChart chart = new FrameChart();
+        readonly TableLayoutPanel layout = new TableLayoutPanel(), order = new Grid(), rows = new Grid(), buttons = new Grid();
+        readonly ScrollArea scroll = new ScrollArea();
+        readonly CardButton action = new CardButton { Primary = true }, basic = new CardButton();
         readonly LinkLabel openReport = new LinkLabel(), openFolder = new LinkLabel(), undo = new LinkLabel(), memoryTest = new LinkLabel();
+        readonly Font head = Theme.Font(17, true), body = Theme.Font(15.5f), strong = Theme.Font(15.5f, true), tiny = Theme.Font(14.5f);
+        /// <summary>결과 표에서 위에 선을 긋는 줄.</summary>
+        readonly HashSet<int> ruled = new HashSet<int>();
         readonly WindowsRecorder recorder = new WindowsRecorder();
         readonly System.Windows.Forms.Timer countdown = new System.Windows.Forms.Timer { Interval = 1000 };
         const int CloseAfterSeconds = 15;
@@ -39,33 +49,53 @@ namespace FrameDropChecker
             fixer = new SettingFixer(user);
             SuspendLayout();
             Text = "프레임 점검기 " + Updater.Current.ToString(3);
-            Font = new Font("Malgun Gothic", 10.5f);
-            AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(600, 620); MinimumSize = new Size(480, 520);
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.White; ForeColor = Color.FromArgb(25, 25, 25);
+            Font = body;
+            // 치수를 모두 Theme.Px로 계산하므로 자동 배율을 쓰지 않는다.
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(Theme.Px(780), Theme.Px(700));
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.Paper; ForeColor = Theme.Ink;
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
-            title.Font = new Font(Font.FontFamily, 18f, FontStyle.Bold);
-            foreach (var label in new[] { title, status }) { label.AutoSize = true; label.Dock = DockStyle.Fill; label.Margin = new Padding(0, 0, 0, 10); }
-            details.ReadOnly = true; details.BorderStyle = BorderStyle.None; details.BackColor = BackColor; details.ForeColor = ForeColor; details.Dock = DockStyle.Fill; details.TabStop = false; details.DetectUrls = false; details.AccessibleName = "점검 결과";
-            action.Dock = DockStyle.Fill; action.Height = 64; action.FlatStyle = FlatStyle.Flat; action.FlatAppearance.BorderSize = 0;
-            action.BackColor = Color.FromArgb(27, 100, 190); action.ForeColor = Color.White; action.Font = new Font(Font.FontFamily, 14f, FontStyle.Bold); action.Margin = new Padding(0, 12, 0, 12);
-            action.Click += async (s, e) => await OnAction();
-            basic.Dock = DockStyle.Fill; basic.Height = 44; basic.FlatStyle = FlatStyle.Flat; basic.FlatAppearance.BorderColor = basic.ForeColor = Color.FromArgb(27, 100, 190);
-            basic.BackColor = Color.White; basic.Margin = new Padding(0, 0, 0, 12); basic.Text = "기본 모드로 점검 (온도·전력 추가)";
-            basic.Click += async (s, e) => { if (step == Step.Ready && ConfirmBasic()) await Guard(() => StartRecording(true)); };
-            var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
-            AddLink(openReport, "자세한 결과 보기", () => OpenInExplorer(report));
-            AddLink(openFolder, "결과 파일 위치 열기", () => OpenInExplorer("/select,\"" + report + "\"", true));
-            AddLink(memoryTest, "램 검사하기", TestMemory);
-            AddLink(undo, "바꾼 설정 되돌리기", UndoFixes);
-            void AddLink(LinkLabel link, string text, Action run) { link.Text = text; link.AutoSize = true; link.Margin = new Padding(0, 0, 20, 0); link.LinkColor = Color.FromArgb(27, 100, 190); link.LinkClicked += (s, e) => run(); links.Controls.Add(link); }
+            int side = Theme.Px(Side);
+            title.Font = Theme.Font(35, true); title.Leading = 1.05f; title.Margin = new Padding(side, Theme.Px(18), side, 0);
+            status.Font = Theme.Font(17); status.ForeColor = Theme.Muted; status.Margin = new Padding(side, Theme.Px(6), side, Theme.Px(16));
+            foreach (var label in new[] { title, status }) { label.AutoSize = true; label.Dock = DockStyle.Fill; }
+            foreach (var picture in new Control[] { wave, chart }) { picture.Dock = DockStyle.Fill; picture.Margin = Padding.Empty; }
 
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(28, 24, 28, 20), ColumnCount = 1, RowCount = 6 };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle()); layout.RowStyles.Add(new RowStyle());
-            layout.Controls.Add(title); layout.Controls.Add(status); layout.Controls.Add(details); layout.Controls.Add(action); layout.Controls.Add(basic); layout.Controls.Add(links);
+            BuildOrder();
+            order.Margin = new Padding(side, Theme.Px(8), side, Theme.Px(20));
+            rows.ColumnCount = 2; rows.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Theme.Px(236))); rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            rows.AutoSize = true; rows.Dock = DockStyle.Top;
+            rows.CellPaint += (s, e) => { if (ruled.Contains(e.Row)) using (var pen = new Pen(Theme.Rule, Math.Max(1, Theme.Px(1)))) e.Graphics.DrawLine(pen, e.CellBounds.Left, e.CellBounds.Top, e.CellBounds.Right, e.CellBounds.Top); };
+            scroll.Dock = DockStyle.Fill; scroll.Margin = new Padding(side - Theme.Px(ScrollArea.Frame), Theme.Px(10), side - Theme.Px(ScrollArea.Frame), Theme.Px(12)); scroll.AccessibleName = "점검 결과"; scroll.Controls.Add(rows);
+
+            action.Font = basic.Font = Theme.Font(20, true); action.Dock = basic.Dock = DockStyle.Fill;
+            action.Margin = Padding.Empty; basic.Margin = new Padding(Theme.Px(12), 0, 0, 0);
+            action.Click += async (s, e) => await OnAction();
+            basic.Text = "기본 모드로 점검 (주의)"; basic.Enabled = SensorLog.Supported;
+            basic.Note = SensorLog.Supported ? "온도와 전력도 기록합니다.\n배그 중 NVIDIA 도구가 켜집니다." : "NVIDIA 그래픽카드에서만 됩니다.";
+            basic.Click += async (s, e) => { if (step == Step.Ready && ConfirmBasic()) await Guard(() => StartRecording(true)); };
+            var results = Links(AnchorStyles.Right); var tools = Links(AnchorStyles.Left);
+            AddLink(results, openReport, "자세한 결과 보기", () => OpenInExplorer(report));
+            AddLink(results, openFolder, "결과 파일 위치 열기", () => OpenInExplorer("/select,\"" + report + "\"", true));
+            AddLink(tools, memoryTest, "램 검사하기", TestMemory);
+            AddLink(tools, undo, "바꾼 설정 되돌리기", UndoFixes);
+            openFolder.Margin = undo.Margin = new Padding(Theme.Px(22), 0, 0, 0);
+
+            buttons.ColumnCount = 3; buttons.RowCount = 1; buttons.AutoSize = true; buttons.Dock = DockStyle.Fill;
+            for (int i = 0; i < 3; i++) buttons.ColumnStyles.Add(new ColumnStyle());
+            buttons.RowStyles.Add(new RowStyle());
+            buttons.Controls.Add(action, 0, 0); buttons.Controls.Add(basic, 1, 0); buttons.Controls.Add(results, 2, 0);
+
+            risk.Text = "두 모드 모두 KRAFTON 승인을 받지 않아 정지 위험이 있습니다."; risk.Font = tiny; risk.ForeColor = Theme.Muted; risk.AutoSize = true; risk.Anchor = AnchorStyles.Right; risk.Margin = new Padding(Theme.Px(16), 0, 0, 0);
+            var foot = new Grid { ColumnCount = 2, RowCount = 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(side - Theme.Px(LinkInset), 0, side, Theme.Px(20)) };
+            foot.ColumnStyles.Add(new ColumnStyle()); foot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); foot.RowStyles.Add(new RowStyle());
+            foot.Controls.Add(tools, 0, 0); foot.Controls.Add(risk, 1, 0);
+
+            layout.Dock = DockStyle.Fill; layout.ColumnCount = 1; layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            foreach (var part in new Control[] { title, status, wave, chart, order, scroll, buttons, foot }) { layout.RowStyles.Add(new RowStyle()); layout.Controls.Add(part, 0, layout.RowStyles.Count - 1); }
+            layout.RowCount = layout.RowStyles.Count;
             Controls.Add(layout);
             AcceptButton = action;
             ResumeLayout(true);
@@ -84,6 +114,75 @@ namespace FrameDropChecker
             });
         }
 
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.PaintCaption(Handle); }
+
+        // 배율이 높은 노트북에서도 버튼이 화면 밖으로 나가지 않게 한다.
+        protected override void OnLoad(EventArgs e)
+        {
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
+            MinimumSize = new Size(Math.Min(Theme.Px(660), area.Width), Math.Min(Theme.Px(560), area.Height));
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            base.OnLoad(e);
+        }
+
+        static FlowLayoutPanel Links(AnchorStyles side) => new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Anchor = side, Margin = Padding.Empty };
+
+        void AddLink(FlowLayoutPanel to, LinkLabel link, string text, Action run)
+        {
+            link.Text = text; link.Font = strong; link.AutoSize = true; link.Margin = Padding.Empty; link.LinkBehavior = LinkBehavior.HoverUnderline;
+            link.LinkColor = link.VisitedLinkColor = Theme.Accent; link.ActiveLinkColor = Theme.Ink;
+            link.LinkClicked += (s, e) => run();
+            to.Controls.Add(link);
+        }
+
+        // 그림의 점과 줄이 맞도록 칸의 폭을 똑같이 나눈다.
+        void BuildOrder()
+        {
+            var steps = new List<(string Name, string Text)> { ("1. 안전 모드", "누르고 배그를 한 판 하세요."), ("2. 결과 보기", "배그를 끄고 이 프로그램을 다시 여세요."), ("3. 램 검사", "해결되지 않으면 하세요. PC가 재부팅됩니다.") };
+            if (SensorLog.Supported) steps.Add(("4. 기본 모드", "그래도 안 되면 점검하세요."));
+            order.ColumnCount = steps.Count; order.RowCount = 2; order.AutoSize = true; order.Dock = DockStyle.Fill;
+            order.RowStyles.Add(new RowStyle()); order.RowStyles.Add(new RowStyle());
+            for (int i = 0; i < steps.Count; i++)
+            {
+                order.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / steps.Count));
+                order.Controls.Add(new WordLabel { Text = steps[i].Name, Font = head, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, Theme.Px(5)) }, i, 0);
+                order.Controls.Add(new WordLabel { Text = steps[i].Text, Font = tiny, ForeColor = Theme.Muted, Leading = 1.25f, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, i < steps.Count - 1 ? Theme.Px(12) : 0, 0) }, i, 1);
+            }
+            wave.Steps = steps.Count;
+        }
+
+        void ClearRows()
+        {
+            rows.SuspendLayout();
+            foreach (Control old in rows.Controls.Cast<Control>().ToList()) old.Dispose();
+            rows.RowStyles.Clear(); rows.RowCount = 0; ruled.Clear();
+            rows.ResumeLayout();
+        }
+
+        WordLabel Cell(string text, Font font, Color color, int above, int below, int right = 0) =>
+            new WordLabel { Text = text, Font = font, ForeColor = color, Leading = 1.25f, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, Theme.Px(above), Theme.Px(right), Theme.Px(below)) };
+
+        void AddRow() { rows.RowStyles.Add(new RowStyle()); rows.RowCount = rows.RowStyles.Count; }
+
+        void Message(string text)
+        {
+            ClearRows(); AddRow();
+            var cell = Cell(text, body, Theme.Ink, 4, 0); rows.Controls.Add(cell, 0, 0); rows.SetColumnSpan(cell, 2);
+        }
+
+        void AddFinding(Finding x)
+        {
+            int row = rows.RowCount; bool todo = x.Todo != "";
+            ruled.Add(row); AddRow();
+            var name = Cell(x.Title.Replace(DipAnalyzer.MainPrefix, ""), strong, Theme.Ink, 12, 12, 16);
+            rows.Controls.Add(name, 0, row);
+            rows.Controls.Add(Cell(x.Evidence, body, Theme.Muted, 12, todo ? 0 : 12), 1, row);
+            if (!todo) return;
+            AddRow(); rows.SetRowSpan(name, 2);
+            rows.Controls.Add(Cell(x.Todo, strong, Theme.Ink, 0, 12), 1, row + 1);
+        }
+
         void CountDown()
         {
             if (step != Step.Started) return;
@@ -100,32 +199,38 @@ namespace FrameDropChecker
 
         void TestMemory()
         {
-            if (Ask("PC를 다시 시작해 램을 검사합니다. 수십 분 걸릴 수 있습니다.\n작업을 먼저 저장하세요.\n\n결과는 다음 점검 때 나옵니다. 열까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (Ask("램을 검사하려면 PC가 재부팅됩니다.\n\n1. 하던 작업을 저장하세요.\n2. [예]를 누르고 [지금 다시 시작]을 고르세요.\n3. 검사가 끝나면 PC가 저절로 켜집니다. (수십 분)\n4. 이 프로그램으로 점검하면 결과가 나옵니다.\n\n시작할까요?", "램 검사하기", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             try { using (Process.Start(Path.Combine(Environment.SystemDirectory, "mdsched.exe"))) { } }
             catch (Win32Exception e) { Ask("램 검사를 열지 못했습니다.\n" + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
 
-        void Show(Step next, string heading, string text, string button, bool enabled = true)
+        void Show(Step next, string heading, string text, string button, bool enabled = true, bool graph = false)
         {
-            details.Render();
+            layout.SuspendLayout();
             step = next; title.Text = heading; status.Text = text; action.Text = button; action.Enabled = enabled;
-            action.BackColor = enabled ? Color.FromArgb(27, 100, 190) : Color.FromArgb(150, 150, 150);
+            bool ready = next == Step.Ready;
+            action.Note = ready ? "프레임, CPU, 메모리, 저장장치를 기록합니다." : "";
             openReport.Visible = openFolder.Visible = report != null && (next == Step.Done || next == Step.Fixed);
-            basic.Visible = next == Step.Ready && SensorLog.Supported;
-            memoryTest.Visible = next == Step.Ready || next == Step.Done || next == Step.Fixed;
+            basic.Visible = order.Visible = risk.Visible = ready;
+            memoryTest.Visible = ready || next == Step.Done || next == Step.Fixed;
             undo.Visible = memoryTest.Visible && fixer.CanUndo;
+
+            wave.Visible = next != Step.Done; chart.Visible = graph; scroll.Visible = !ready;
+            wave.Steps = ready ? order.ColumnCount : 0;
+            Share(wave, ready ? 100 : wave.Visible ? 45 : 0); Share(chart, graph ? 46 : 0); Share(scroll, ready ? 0 : 54);
+            buttons.Margin = new Padding(Theme.Px(Side), 0, Theme.Px(ready ? Side : Side - LinkInset * 2), Theme.Px(16));
+            buttons.ColumnStyles[0] = ready ? new ColumnStyle(SizeType.Percent, 53) : new ColumnStyle();
+            buttons.ColumnStyles[1] = ready ? new ColumnStyle(SizeType.Percent, 47) : new ColumnStyle();
+            buttons.ColumnStyles[2] = ready ? new ColumnStyle() : new ColumnStyle(SizeType.Percent, 100);
+            layout.ResumeLayout(true);
+            scroll.AutoScrollPosition = Point.Empty;
+            // 분석하는 동안 꺼진 버튼에서 초점이 램 검사로 넘어가, Enter로 재부팅 확인 창이 열리지 않게 한다.
+            if (enabled) ActiveControl = action;
+
+            void Share(Control part, int percent) => layout.RowStyles[layout.GetRow(part)] = percent == 0 ? new RowStyle(SizeType.Absolute, 0) : new RowStyle(SizeType.Percent, percent);
         }
 
-        void ShowReady()
-        {
-            details.Reset();
-            details.Put("안전 모드 (추천)\n", FontStyle.Bold);
-            details.Put("프레임, CPU, 메모리, 저장장치를 기록합니다.\n\n");
-            details.Put("기본 모드\n", FontStyle.Bold);
-            details.Put(SensorLog.Supported ? "그래픽카드 온도와 전력도 기록합니다.\n\n" : "NVIDIA 그래픽카드에서만 됩니다.\n\n");
-            details.Put("배그 중에는 이 프로그램은 꺼지고 기록만 계속됩니다.\n두 모드 모두 KRAFTON 승인을 받지 않아 정지 위험이 있습니다.");
-            Show(Step.Ready, "프레임이 왜 떨어지는지 찾아 드립니다", "배그를 켜기 전에 눌러 주세요.", "안전 모드로 점검");
-        }
+        void ShowReady() => Show(Step.Ready, "프레임이 왜 떨어지는지 찾아 드립니다", "배그를 켜기 전에 눌러 주세요.", "안전 모드로 점검");
 
         async Task OnAction()
         {
@@ -147,17 +252,17 @@ namespace FrameDropChecker
 
         async Task StartRecording(bool withGpu)
         {
-            details.Reset();
+            Message("");
             Show(Step.Working, "점검을 준비하고 있습니다", "배그는 아직 켜지 마세요.", "준비 중", false);
             await Task.Run(() => recorder.Start(withGpu));
             closeIn = CloseAfterSeconds;
-            details.Reset($"배그를 끈 뒤 [프레임 점검기]를 다시 열면 결과가 나옵니다.\n\n최대 {WindowsRecorder.MaximumHours}시간 기록합니다. PC를 끄면 끊깁니다.");
+            Message($"배그를 끈 뒤 [프레임 점검기]를 다시 열면 결과가 나옵니다.\n\n최대 {WindowsRecorder.MaximumHours}시간 기록합니다. PC를 끄면 끊깁니다.");
             Show(Step.Started, "이제 배그를 하세요", "이 창은 저절로 닫힙니다.", $"닫기 ({closeIn}초 뒤 저절로 닫힘)");
         }
 
         async Task Analyze()
         {
-            details.Reset();
+            Message("");
             Show(Step.Working, "원인을 찾고 있습니다", "1분쯤 걸릴 수 있습니다.", "분석 중", false);
             List<Finding> all = null; SessionResult session = null;
             await Task.Run(() =>
@@ -184,18 +289,13 @@ namespace FrameDropChecker
 
         void ShowResult(List<Finding> all, SessionResult session)
         {
-            details.Reset();
-            var shown = all.Where(x => x.Level == Level.Critical || x.Level == Level.Warning || x.Id == "session").Take(5).ToList();
-            if (shown.Count == 0) shown = all.Where(x => x.Level == Level.Info).Take(3).ToList();
-            foreach (var x in shown)
-            {
-                details.Put(x.Title + "\n", FontStyle.Bold); details.Put(x.Evidence + "\n");
-                if (x.Todo != "") { details.Put("해결  ", FontStyle.Bold); details.Put(x.Todo + "\n"); }
-                details.Put("\n");
-            }
+            ClearRows();
+            foreach (var x in ReportWriter.Summary(all)) AddFinding(x);
             int count = fixes.Select(x => x.Id).Distinct().Count();
-            string text = session.Usable ? (session.Events.Count > 0 ? $"프레임 급락 {session.Events.Count}번" : "프레임 급락 없음") : "PC 구성만 확인했습니다.";
-            Show(Step.Done, ReportWriter.Headline(all), text, count > 0 ? $"자동으로 고치기 ({count}개)" : "다시 점검하기");
+            string heading = ReportWriter.Headline(all), text = session.Usable ? (session.Events.Count > 0 ? $"프레임 급락 {session.Events.Count}번" : "프레임 급락 없음") : "PC 구성만 확인했습니다.";
+            if (heading.StartsWith(DipAnalyzer.MainPrefix)) { heading = heading.Substring(DipAnalyzer.MainPrefix.Length); text = "주된 원인 추정. " + text; }
+            if (session.Usable) chart.Show(session);
+            Show(Step.Done, heading, text, count > 0 ? $"자동으로 고치기 ({count}개)" : "다시 점검하기", graph: session.Usable);
         }
 
         void ApplyFixes()
@@ -206,7 +306,7 @@ namespace FrameDropChecker
             var messages = fixer.Apply(fixes);
             fixes.Clear();
             bool failed = messages.Any(m => m.StartsWith("실패"));
-            details.Reset(string.Join("\n", messages) + "\n\n나머지는 [자세한 결과 보기]를 보고 직접 바꾸세요.");
+            Message(string.Join("\n", messages) + "\n\n나머지는 [자세한 결과 보기]를 보고 직접 바꾸세요.");
             Show(Step.Fixed, failed ? "일부 설정을 바꾸지 못했습니다" : "설정을 바꿨습니다", "PC를 다시 시작한 뒤 다시 점검하세요.", "다시 점검하기");
         }
 
@@ -217,7 +317,7 @@ namespace FrameDropChecker
             {
                 var messages = fixer.Undo();
                 fixes.Clear();
-                details.Reset(messages.Count == 0 ? "직접 바꾼 설정이라 그대로 두었습니다." : string.Join("\n", messages));
+                Message(messages.Count == 0 ? "직접 바꾼 설정이라 그대로 두었습니다." : string.Join("\n", messages));
                 Show(Step.Fixed, messages.Any(m => m.StartsWith("실패")) ? "일부 설정을 되돌리지 못했습니다" : "되돌리기를 마쳤습니다", "PC를 다시 시작하세요.", "다시 점검하기");
             }
             catch (Exception e) { Ask(e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }

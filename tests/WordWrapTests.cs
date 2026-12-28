@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Linq;
-using System.Threading;
 using System.Windows.Forms;
 using Xunit;
 
@@ -18,31 +17,40 @@ namespace FrameDropChecker.Tests
             Assert.Equal(Text.Split(' ', '\n'), lines.SelectMany(x => x.Split(' '))); Assert.All(lines, x => Assert.True(WordWrap.Measure(x, Font).Width <= width));
         }
 
-        [Fact] public void 폭보다_긴_단어는_그대로_둔다() => Assert.Equal("가\nC:\\아주\\긴\\경로\\파일.csv\n나", WordWrap.Fit("가 C:\\아주\\긴\\경로\\파일.csv 나", Font, 40));
-
-        [Fact] public void 결과_글도_폭이_바뀔_때마다_단어를_지킨다()
+        [Theory, InlineData("Lenovo.Modern.ImController.PluginHost.CompanionApp"), InlineData("HKEY_USERS\\S-1-5-21-0-0-0-1001\\System\\GameConfigStore"), InlineData("가나다라마바사아자차카타파하가나다라마바사아자차카타파하")] public void 폭보다_긴_단어만_나누고_글자를_잃지_않는다(string word)
         {
-            Exception error = null;
-            var thread = new Thread(() =>
+            var lines = WordWrap.Fit("프로그램: " + word + " 사용.", Font, 150).Split('\n');
+            Assert.All(lines, x => Assert.True(WordWrap.Measure(x, Font).Width <= 150));
+            Assert.Equal("프로그램:" + word + "사용.", string.Concat(lines).Replace(" ", ""));
+            Assert.Equal("프로그램:", lines[0]);
+        }
+
+        [Fact] public void 긴_이름은_구분_기호_뒤에서_나눈다() => Assert.EndsWith(".", WordWrap.Fit("Lenovo.Modern.ImController.PluginHost", Font, 150).Split('\n')[0]);
+
+        [Theory, InlineData(1), InlineData(3)] public void 아주_좁아도_끝난다(int width) => Assert.Equal("가나다", WordWrap.Fit("가나다", Font, width).Replace("\n", ""));
+
+        [Fact] public void 표는_줄바꿈된_글에_높이를_맞춘다()
+        {
+            using (var grid = new Grid { ColumnCount = 2, RowCount = 2 })
             {
-                try
-                {
-                    using (var form = new Form())
-                    using (var box = new WordBox { Font = Font, ReadOnly = true, BorderStyle = BorderStyle.None, Height = 400 })
-                    {
-                        form.Controls.Add(box); var handle = box.Handle; box.Reset(Text);
-                        foreach (int width in new[] { 520, 170, 301, 230, 520 })
-                        {
-                            box.Width = width; box.Render();
-                            string now = box.Text; Assert.Equal(Text.Split(' ', '\n').Where(x => x != ""), now.Split(' ', '\n').Where(x => x != ""));
-                            for (int line = 1, first; (first = box.GetFirstCharIndexFromLine(line)) > 0; line++) Assert.True(first >= now.Length || char.IsWhiteSpace(now[first - 1]), $"{width}: {now.Substring(Math.Max(0, first - 5), 5)}|");
-                        }
-                    }
-                }
-                catch (Exception e) { error = e; }
-            });
-            thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
-            Assert.Null(error);
+                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                WordLabel Add(string text, int column, int row) { var x = new WordLabel { Font = Font, Text = text, AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty }; grid.Controls.Add(x, column, row); return x; }
+                var name = Add("짧은 제목", 0, 0); var first = Add(Text, 1, 0); var second = Add("해결 방법", 1, 1);
+                grid.SetRowSpan(name, 2);
+                Assert.Equal(first.GetPreferredSize(new Size(200, 0)).Height + second.GetPreferredSize(new Size(200, 0)).Height, grid.GetPreferredSize(new Size(300, 0)).Height);
+                name.Text = string.Join("\n", Enumerable.Repeat("줄", 40));
+                Assert.Equal(name.GetPreferredSize(new Size(100, 0)).Height, grid.GetPreferredSize(new Size(300, 0)).Height);
+            }
+        }
+
+        [Theory, InlineData(1f), InlineData(1.5f)] public void 줄_수만큼_높이를_잡는다(float leading)
+        {
+            using (var label = new WordLabel { Font = Font, Text = Text, Leading = leading })
+            {
+                int one = (int)Math.Round(Font.Height * leading), lines = WordWrap.Fit(Text, Font, 200).Split('\n').Length;
+                var size = label.GetPreferredSize(new Size(200, 0));
+                Assert.Equal(one * lines, size.Height); Assert.InRange(size.Width, 1, 200); Assert.True(lines > 3);
+            }
         }
     }
 }

@@ -29,8 +29,10 @@ WizardStyle=modern
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
 [Files]
+; 자동 업데이트도 이 설치 파일을 실행하므로, 여기에 넣은 파일은 이미 설치한 PC에도 함께 깔린다. 글꼴은 exe 안에 들어 있다.
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceExe}.config"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\src\fonts\LICENSE.txt"; DestDir: "{app}"; DestName: "Pretendard-LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\프레임 점검기"; Filename: "{app}\FrameDropChecker.exe"

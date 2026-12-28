@@ -51,6 +51,7 @@ namespace FrameDropChecker
         public Dictionary<string, int> HardwareErrors;
         /// <summary>마지막 Windows 메모리 진단의 결과. 검사한 적이 없으면 null.</summary>
         public bool? MemoryTestPassed;
+        public DateTime? MemoryTestAt;
         public int? CpuLimitEvents, GpuErrors, DiskErrors;
         /// <summary>지금 그래픽 드라이버를 설치하기 전에 남은 오류. 이미 지난 일이므로 GpuErrors에 넣지 않는다.</summary>
         public int OldGpuErrors;

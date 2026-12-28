@@ -21,13 +21,16 @@ namespace FrameDropChecker
             return null;
         }
 
+        const string Security = "은행·공공기관 보안 프로그램";
         static readonly (string Name, string[] Programs)[] ProgramGroups =
         {
             ("게임 화면에 겹쳐 뜨는 프로그램", new[] { "RTSS", "MSIAfterburner", "Overwolf", "FrameView", "CapFrameX", "FPSMonitor", "Medal" }),
             ("녹화·방송·움직이는 배경화면", new[] { "obs64", "obs32", "XSplit.Core", "wallpaper32", "wallpaper64", "Bandicam", "bdcam" }),
             ("조명·장치 관리 프로그램", new[] { "iCUE", "ArmouryCrate.UserSessionHelper", "ArmouryCrate.Service", "LightingService", "NZXT CAM", "RazerCentralService", "Razer Synapse 3", "SignalRgb", "MSI.CentralServer" }),
-            ("은행·공공기관 보안 프로그램", new[] { "CKAgent", "nosstarter.npe", "ASDSvc", "I3GProc", "I3GMainSvc", "veraport", "veraport-x64", "TouchEnNxKey", "delfino", "AnySign4PC" })
+            (Security, new[] { "CKAgent", "nosstarter.npe", "ASDSvc", "I3GProc", "I3GMainSvc", "veraport", "veraport-x64", "TouchEnNxKey", "delfino", "AnySign4PC" })
         };
+
+        internal static bool IsSecurity(string program) => ProgramGroups.Single(g => g.Name == Security).Programs.Contains(program, StringComparer.OrdinalIgnoreCase);
 
         const string Pcie = "PCIe 장치";
         internal static string HardwarePart(int id) => id == 18 || id == 19 || id == 20 ? "CPU" : id == 46 || id == 47 ? "메모리" : id == 17 ? Pcie : "종류를 알 수 없는 부품";
@@ -78,9 +81,9 @@ namespace FrameDropChecker
                 Add(minor ? Level.Warning : Level.Critical, "hardware-errors", "하드웨어 오류 기록이 있습니다", "최근 14일 동안 " + string.Join(", ", f.HardwareErrors.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}건")) + "입니다.",
                     (minor ? "" : "CPU와 메모리 오버클럭을 끄세요. ") + (Has("메모리") ? "[램 검사하기]를 누르세요. " : "") + (Has(Pcie) ? "그래픽카드와 SSD를 다시 꽂으세요. " : "") + "계속되면 부품을 점검받으세요.");
             }
-            if (f.MemoryTestPassed == null) Add(Level.Unknown, "memory-test", "램 불량 검사", "검사 기록이 없습니다.", "튕기거나 블루스크린이 뜨면 [램 검사하기]를 누르세요.");
-            else if (f.MemoryTestPassed == true) Add(Level.Good, "memory-test", "램 불량 검사", "오류가 없습니다.");
-            else Add(Level.Critical, "memory-test", "램 검사에서 오류가 나왔습니다", "램 불량일 수 있습니다.", "XMP/EXPO를 끄고 다시 검사하세요. 또 나오면 1개씩 검사해 불량 램을 교환하세요.");
+            if (f.MemoryTestPassed == null) Add(Level.Unknown, "memory-test", "램 불량 검사", "검사 기록이 없습니다.", "해결되지 않거나 튕기면 [램 검사하기]를 누르세요. (PC 재부팅)");
+            else if (f.MemoryTestPassed == true) Add(Level.Good, "memory-test", "램 불량 검사", $"{f.MemoryTestAt:yyyy-MM-dd} 검사에서 오류가 없었습니다.");
+            else Add(Level.Critical, "memory-test", "램 검사에서 오류가 나왔습니다", $"{f.MemoryTestAt:yyyy-MM-dd} 검사 결과입니다. 램 불량일 수 있습니다.", "XMP/EXPO를 끄고 다시 검사하세요. 또 나오면 1개씩 검사해 불량 램을 교환하세요.");
             Events(f.CpuLimitEvents, Level.Warning, "cpu-limit-events", "CPU 속도가 강제로 제한된 기록", "CPU 쿨러와 BIOS 전력 제한을 확인하세요.");
             const string gpuErrors = "그래픽 드라이버 오류 기록";
             if (f.GpuErrors > 0)
@@ -125,7 +128,7 @@ namespace FrameDropChecker
                 var found = f.Programs.Where(p => programs.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
                 if (found.Count == 0) continue;
                 any = true;
-                Add(Level.Info, "programs", name + "이 켜져 있습니다", string.Join(", ", found), "직접 켠 것만 끄고 비교해 보세요.");
+                Add(Level.Info, "programs", name + "이 켜져 있습니다", string.Join(", ", found), name == Security ? "끄지 마세요." : "직접 켠 것만 끄고 비교해 보세요.");
             }
             if (!any) Add(Level.Good, "programs", "함께 켜진 프로그램", "문제 될 프로그램이 없습니다.");
             return r;

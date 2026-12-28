@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
-using System.Runtime.InteropServices;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace FrameDropChecker
@@ -11,7 +11,7 @@ namespace FrameDropChecker
     {
         const TextFormatFlags Flags = TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
 
-        /// <summary>폭에 맞춰 띄어쓰기 자리에 줄바꿈을 넣는다. 폭보다 긴 단어는 그대로 둔다.</summary>
+        /// <summary>폭에 맞춰 띄어쓰기 자리에 줄바꿈을 넣는다. 폭보다 긴 단어(경로, 프로그램 이름)만 단어 안에서 나눈다.</summary>
         public static string Fit(string text, Font font, int width)
         {
             var lines = new List<string>();
@@ -23,63 +23,54 @@ namespace FrameDropChecker
                     string longer = line == null ? word : line + " " + word;
                     if (string.IsNullOrWhiteSpace(line) || Measure(longer, font).Width <= width) line = longer;
                     else { lines.Add(line); line = word; }
+                    while (line.Length > 1 && line.IndexOf(' ') < 0 && Measure(line, font).Width > width)
+                    {
+                        int cut = Cut(line, font, width);
+                        lines.Add(line.Substring(0, cut)); line = line.Substring(cut);
+                    }
                 }
                 lines.Add(line);
             }
             return string.Join("\n", lines);
         }
 
-        public static Size Measure(string text, Font font) => TextRenderer.MeasureText(text, font, Size.Empty, Flags);
-        public static void Draw(Graphics g, string text, Font font, Rectangle area, Color color) => TextRenderer.DrawText(g, text, font, area, color, Flags);
-    }
-
-    /// <summary>띄어쓰기에서만 줄이 바뀌는, 굵기를 섞어 쓸 수 있는 긴 글. 폭이 바뀌면 처음 글부터 다시 나눈다.</summary>
-    sealed class WordBox : RichTextBox
-    {
-        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int message, IntPtr w, IntPtr l);
-        const int SetRedraw = 0x0B;
-        readonly List<(string Text, FontStyle Style)> parts = new List<(string, FontStyle)>();
-        int renderedWidth;
-
-        public void Reset(string text = "") { parts.Clear(); Put(text); }
-        public void Put(string text, FontStyle style = FontStyle.Regular) => parts.Add((text, style));
-
-        public void Render()
+        // 폭에 들어가는 만큼 자르되, 그 안에 구분 기호가 있으면 그 뒤에서 자른다.
+        static int Cut(string word, Font font, int width)
         {
-            renderedWidth = Width;
-            // 스크롤 막대가 생기고 사라져도 줄이 바뀌지 않게 그 자리를 늘 비워 둔다.
-            RightMargin = Math.Max(1, Width - SystemInformation.VerticalScrollBarWidth - 4);
-            SendMessage(Handle, SetRedraw, IntPtr.Zero, IntPtr.Zero);
-            try
-            {
-                Clear();
-                foreach (var (text, style) in parts) using (var font = new Font(Font, style)) { Select(TextLength, 0); SelectionFont = font; AppendText(text); }
-                for (int line = 1, first; (first = GetFirstCharIndexFromLine(line)) > 0; line++)
-                {
-                    string all = Text;
-                    int word = first;
-                    while (word > 0 && !char.IsWhiteSpace(all[word - 1])) word--;
-                    // 줄 맨 앞에서 시작한 단어는 폭보다 길어 어쩔 수 없이 나뉜 것이다.
-                    if (word == first || first >= all.Length || char.IsWhiteSpace(all[first]) || word <= GetFirstCharIndexFromLine(line - 1)) continue;
-                    Select(word, 0); SelectedText = "\n";
-                }
-                Select(0, 0); ScrollToCaret();
-            }
-            finally { SendMessage(Handle, SetRedraw, new IntPtr(1), IntPtr.Zero); Invalidate(); }
+            int cut = 1, over = word.Length;
+            while (over - cut > 1) { int middle = (cut + over) / 2; if (Measure(word.Substring(0, middle), font).Width > width) over = middle; else cut = middle; }
+            int mark = word.LastIndexOfAny(new[] { '.', '\\', '/', '-', '_' }, cut - 1) + 1;
+            return mark > cut / 2 ? mark : cut;
         }
 
-        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); if (IsHandleCreated && Width != renderedWidth) Render(); }
+        // Graphics 없이 재면 NoPadding이 무시되어 실제로 그리는 폭보다 넓게 나온다.
+        [ThreadStatic] static Graphics screen;
+        public static Size Measure(string text, Font font) => TextRenderer.MeasureText(screen ?? (screen = Graphics.FromHwnd(IntPtr.Zero)), text, font, new Size(int.MaxValue, int.MaxValue), Flags);
+        public static void Draw(Graphics g, string text, Font font, Rectangle area, Color color) => TextRenderer.DrawText(g, text, font, area, color, Flags);
     }
 
     /// <summary>띄어쓰기에서만 줄이 바뀌는 글.</summary>
     sealed class WordLabel : Label
     {
+        /// <summary>글꼴 높이에 대한 줄 간격.</summary>
+        public float Leading = 1;
+        int LineHeight => (int)Math.Round(Font.Height * Leading);
+
+        public WordLabel() { UseMnemonic = false; }
+
         public override Size GetPreferredSize(Size proposed)
         {
             int width = proposed.Width > 1 ? proposed.Width : int.MaxValue;
-            return WordWrap.Measure(WordWrap.Fit(Text, Font, width), Font) + Padding.Size;
+            var lines = WordWrap.Fit(Text, Font, width).Split('\n');
+            return new Size(lines.Max(x => WordWrap.Measure(x, Font).Width), LineHeight * lines.Length) + Padding.Size;
         }
-        protected override void OnPaint(PaintEventArgs e) => WordWrap.Draw(e.Graphics, WordWrap.Fit(Text, Font, ClientSize.Width), Font, ClientRectangle, ForeColor);
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            int y = (LineHeight - Font.Height) / 2;
+            foreach (string line in WordWrap.Fit(Text, Font, ClientSize.Width).Split('\n')) { WordWrap.Draw(e.Graphics, line, Font, new Rectangle(0, y, ClientSize.Width, Font.Height), ForeColor); y += LineHeight; }
+        }
+
         protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Invalidate(); }
     }
 }

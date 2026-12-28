@@ -9,7 +9,7 @@
     <RootNamespace>FrameDropChecker</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Product>프레임 점검기</Product>
     <AssemblyTitle>프레임 점검기</AssemblyTitle>
     <Description>게임 프레임이 갑자기 떨어지는 원인을 찾는 점검 프로그램</Description>
@@ -26,5 +26,7 @@
     <Reference Include="Microsoft.CSharp" />
     <EmbeddedResource Include="report.js" LogicalName="report.js" />
     <EmbeddedResource Include="report.css" LogicalName="report.css" />
+    <EmbeddedResource Include="fonts\Pretendard-Regular.ttf" LogicalName="Pretendard-Regular.ttf" />
+    <EmbeddedResource Include="fonts\Pretendard-Bold.ttf" LogicalName="Pretendard-Bold.ttf" />
   </ItemGroup>
 </Project>

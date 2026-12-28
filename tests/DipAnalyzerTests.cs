@@ -161,6 +161,15 @@ namespace FrameDropChecker.Tests
         [Theory, InlineData("BEService"), InlineData("BEService_pubg"), InlineData("beservice_enlisted"), InlineData("EasyAntiCheat_EOS"), InlineData("zksvc"), InlineData("vgc")]
         public void 게임_보안_프로그램은_끄라고_하지_않는다(string program) => Assert.Contains("끄거나 지우지 마세요", Background(program));
         [Fact] public void 여러_프로그램에_섞여_있어도_게임_보안_프로그램을_지킨다() => Assert.Contains("끄거나 지우지 마세요", Background("chrome", "Discord", "OneDrive", "BEService"));
+        [Theory, InlineData("ASDSvc"), InlineData("nosstarter.npe"), InlineData("touchennxkey")]
+        public void 은행_보안_프로그램은_끄라고_하지_않는다(string program)
+        {
+            Assert.StartsWith("보안 프로그램은 끄지 마세요.", Background(program));
+            Assert.StartsWith("보안 프로그램은 끄지 마세요.", Background("chrome", program));
+            var facts = new SystemFacts(); facts.Programs.Add(program);
+            Assert.Equal("끄지 마세요.", FactRules.Evaluate(facts).Single(x => x.Id == "programs").Todo);
+        }
+
         [Fact] public void 모르는_프로그램은_끄지_말라고_한다() => Assert.Contains("모르는 프로그램이면 끄지 마세요", Background("System"));
 
         [Fact] public void 순간_멈춤도_잡는다()

@@ -77,7 +77,7 @@ namespace FrameDropChecker
             f.GameMode = Get(user.Root, GameBarKey, "AutoGameModeEnabled");
             if (f.GamePath != null) f.GpuPreference = Get(user.Root, GpuKey, f.GamePath);
             f.HardwareErrors = ReadEvents("Microsoft-Windows-WHEA-Logger")?.GroupBy(x => FactRules.HardwarePart(int.Parse(x.Source.Split(' ').Last()))).ToDictionary(g => g.Key, g => g.Count());
-            f.MemoryTestPassed = LastMemoryTest();
+            ReadMemoryTest(f);
             f.CpuLimitEvents = CountEvents("Microsoft-Windows-Kernel-Processor-Power", 37);
             var gpuErrors = new[] { ReadEvents("Display", 4101), ReadEvents("nvlddmkm", 13, 14, 153), ReadEvents("amdwddmg"), ReadEvents("amdkmdag") };
             if (gpuErrors.All(x => x != null)) f.SetGpuErrors(gpuErrors.SelectMany(x => x).ToList());
@@ -164,11 +164,11 @@ namespace FrameDropChecker
         }
 
         // Windows 메모리 진단은 다시 시작한 뒤 결과를 1101·1201(정상), 1102·1202(오류)로 남긴다.
-        static bool? LastMemoryTest()
+        static void ReadMemoryTest(SystemFacts f)
         {
             var query = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='Microsoft-Windows-MemoryDiagnostics-Results'] and (EventID=1101 or EventID=1102 or EventID=1201 or EventID=1202)]]") { ReverseDirection = true };
-            try { using (var reader = new EventLogReader(query)) using (var e = reader.ReadEvent()) return e == null ? (bool?)null : e.Id == 1101 || e.Id == 1201; }
-            catch (Exception e) when (e is EventLogException || e is UnauthorizedAccessException) { Trace.WriteLine(e); return null; }
+            try { using (var reader = new EventLogReader(query)) using (var e = reader.ReadEvent()) if (e != null) { f.MemoryTestPassed = e.Id == 1101 || e.Id == 1201; f.MemoryTestAt = e.TimeCreated; } }
+            catch (Exception e) when (e is EventLogException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }
         }
 
         internal static string VendorOf(string driver)

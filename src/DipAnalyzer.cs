@@ -10,6 +10,8 @@ namespace FrameDropChecker
         public DateTime Start, End;
         public int Seconds;
         public double LowestFps, WorstMs;
+        /// <summary>프레임은 떨어지지 않고 화면만 잠깐 멈췄는지.</summary>
+        public bool Froze;
         public string Cause;
         public string Program;
         public double? LowestMemoryMB, GameMemoryMB, TopMemoryMB;
@@ -24,6 +26,8 @@ namespace FrameDropChecker
         public string Problem = "", Todo = "다시 점검하면서 한 판 이상 하세요.";
         public List<DipEvent> Events = new List<DipEvent>();
         public List<(string Cause, int Count, int Seconds)> Causes = new List<(string, int, int)>();
+        /// <summary>로비와 불러오는 화면을 뺀, 그래프에 그릴 경기 구간.</summary>
+        public List<Sample> Play = new List<Sample>();
         public string MainCause => Causes.Count == 0 ? null : Causes[0].Cause;
     }
 
@@ -31,6 +35,7 @@ namespace FrameDropChecker
     public static class DipAnalyzer
     {
         const double DipRatio = 0.7;
+        internal const string MainPrefix = "주된 원인 추정: ";
         const int MinimumPlaySeconds = 60, MinimumLobbySeconds = 20, ShortLobbySeconds = 8, LoadingNearLobbySeconds = 30, AfterLoadingSeconds = 30, BootSeconds = 60, BootLobbySeconds = 180;
 
         static readonly (string Id, Func<Sample, double?, bool?> Test)[] Causes =
@@ -86,6 +91,7 @@ namespace FrameDropChecker
             if (calm.Count == 0) { result.Problem = "비교할 평소 구간이 없습니다."; return result; }
 
             result.Usable = true;
+            result.Play = play.Where(s => !loading.Contains(s)).ToList();
             result.NormalFps = Median(calm.Select(s => s.Fps));
             var frames = play.Where(s => !loading.Contains(s) && s.FrameTimes != null).SelectMany(s => s.FrameTimes).OrderBy(x => x).ToList();
             if (frames.Count > 0) result.OnePercentLow = 1000.0 / frames[Math.Min(frames.Count - 1, (int)(frames.Count * 0.99))];
@@ -97,7 +103,7 @@ namespace FrameDropChecker
                 result.Events.Add(new DipEvent
                 {
                     Start = g[0].Time, End = g.Last().Time, Seconds = (int)Math.Round((g.Last().Time - g[0].Time).TotalSeconds) + 1,
-                    LowestFps = g.Min(s => s.Fps.Value), WorstMs = g.Max(s => s.WorstMs ?? 0), Cause = cause,
+                    LowestFps = g.Min(s => s.Fps.Value), WorstMs = g.Max(s => s.WorstMs ?? 0), Froze = g.All(s => s.Fps >= normal * DipRatio), Cause = cause,
                     LowestMemoryMB = g.Min(s => s.MemoryFreeMB), GameMemoryMB = g.Max(s => s.GameMemoryMB), TopMemoryMB = most.TopMemoryMB, MemoryProgram = most.TopMemoryProgram,
                     Program = cause == "background" ? g.Where(s => s.TopProgram != null).GroupBy(s => s.TopProgram).OrderByDescending(x => x.Sum(s => s.TopCpu ?? 0)).Select(x => x.Key).FirstOrDefault() : null
                 });
@@ -242,6 +248,7 @@ namespace FrameDropChecker
                 case "background":
                     if (programs.Any(p => GameSecurity.IsMatch(p))) return "게임 보안 프로그램은 끄거나 지우지 마세요. PC를 다시 시작하고, 계속되면 배그 고객지원에 문의하세요.";
                     if (programs.Contains("MsMpEng", StringComparer.OrdinalIgnoreCase)) return "Windows 바이러스 검사(MsMpEng)입니다. 끄지 말고 끝난 뒤 게임하세요.";
+                    if (programs.Any(FactRules.IsSecurity)) return "보안 프로그램은 끄지 마세요. PC를 다시 시작한 뒤 다시 점검하세요.";
                     return "직접 켠 프로그램이면 끄세요. 모르는 프로그램이면 끄지 마세요.";
                 case "driver": return "랜카드, 사운드, 칩셋 드라이버를 업데이트하세요.";
                 case "video-memory": return "배그 텍스처를 한 단계 낮추세요.";
@@ -318,7 +325,7 @@ namespace FrameDropChecker
                     if (lowest != null) evidence += $" 남은 메모리 {lowest:0}MB.";
                     if (most.MemoryProgram != null) evidence += $" 배그 {most.GameMemoryMB / 1024:0.0}GB, {most.MemoryProgram} {most.TopMemoryMB / 1024:0.0}GB 사용.";
                 }
-                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, programs, lowest)));
+                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? MainPrefix : "") + CauseName(cause), evidence, Remedy(cause, facts, programs, lowest)));
             }
             return r;
         }
