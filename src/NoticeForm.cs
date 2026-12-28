@@ -34,8 +34,8 @@ namespace FrameDropChecker
         static Form Create(string heading, string text)
         {
             var form = new Form { Text = "프레임 점검기", Font = new Font("Malgun Gothic", 10.5f), BackColor = Color.White, ClientSize = new Size(420, 150), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterScreen, Padding = new Padding(24) };
-            form.Controls.Add(new Label { Text = text, Dock = DockStyle.Fill });
-            form.Controls.Add(new Label { Text = heading, Dock = DockStyle.Top, Height = 40, Font = new Font(form.Font.FontFamily, 13f, FontStyle.Bold) });
+            form.Controls.Add(new WordLabel { Text = text, Dock = DockStyle.Fill });
+            form.Controls.Add(new WordLabel { Text = heading, Dock = DockStyle.Top, Height = 40, Font = new Font(form.Font.FontFamily, 13f, FontStyle.Bold) });
             return form;
         }
     }

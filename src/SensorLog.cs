@@ -4,59 +4,106 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security;
 using System.Threading;
 
 namespace FrameDropChecker
 {
-    /// <summary>기본 모드에서 그래픽카드 상태를 1초마다 파일에 남긴다. 프로그램이 꺼지면 이 기록만 멈춘다.</summary>
-    public sealed class SensorLog : IDisposable
+    /// <summary>한 시점의 그래픽카드 상태. 읽지 못한 값은 null이다.</summary>
+    public sealed class GpuReading
     {
-        readonly ManualResetEvent stop = new ManualResetEvent(false);
-        readonly Thread thread;
+        public DateTime Time;
+        public double? Temperature, PowerPercent, PowerWatts;
+        public int? ClockMHz;
+        /// <summary>열 때문에, 또는 전력 공급 신호 때문에 스스로 속도를 낮춘 상태.</summary>
+        public bool? Hot, PowerCut;
+    }
 
-        public SensorLog(string file, Func<GpuReading> read, int interval = 1000)
+    /// <summary>
+    /// 기본 모드의 그래픽카드 온도와 전력 기록. NVIDIA 드라이버에 들어 있는 공식 도구(nvidia-smi)를
+    /// Windows 작업 스케줄러가 실행하므로, 배그를 하는 동안 이 프로그램은 꺼져 있다.
+    /// shortcut: 도구가 약 1분치를 모아서 쓰므로 멈추기 직전 1분은 남지 않는다. 그 구간이 필요해지면 도구를 정상 종료시키는 방법을 찾는다.
+    /// </summary>
+    public static class SensorLog
+    {
+        const string TaskName = "FrameDropChecker";
+        const int CreateOrUpdate = 6, ServiceAccount = 5, Running = 4;
+        const string Query = "-i 0 --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.gr,clocks_throttle_reasons.active --format=csv,noheader,nounits";
+        // 다른 폴더의 같은 이름 파일을 실행하지 않도록 드라이버가 설치한 위치만 쓴다.
+        static readonly string Tool = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+
+        public static bool Supported => File.Exists(Tool);
+
+        public static void Start(string file)
         {
-            thread = new Thread(() =>
-            {
-                try
-                {
-                    using (var writer = new StreamWriter(new FileStream(file, FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { AutoFlush = true })
-                    {
-                        // Windows 기록이 끝나는 시간까지만 남긴다.
-                        var end = DateTime.UtcNow.AddHours(WindowsRecorder.MaximumHours);
-                        do
-                        {
-                            try { writer.WriteLine(Format(read())); }
-                            catch (Exception e) when (!(e is IOException || e is OutOfMemoryException)) { Trace.WriteLine(e); }     // 한 번 읽지 못해도 계속한다.
-                        } while (!stop.WaitOne(interval) && DateTime.UtcNow < end);
-                    }
-                }
-                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }     // 온도 없이도 나머지 결과는 만든다.
-            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
-            thread.Start();
+            if (!CanRead()) throw new InvalidOperationException("그래픽카드 온도를 읽지 못했습니다.\n그래픽 드라이버를 다시 설치하거나 안전 모드를 쓰세요.");
+            string E(string text) => SecurityElement.Escape(text);
+            string xml = "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>프레임 점검기 기본 모드: 그래픽카드 온도와 전력 기록</Description></RegistrationInfo>"
+                + "<Principals><Principal id=\"a\"><UserId>S-1-5-18</UserId></Principal></Principals>"
+                + $"<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT{WindowsRecorder.MaximumHours}H</ExecutionTimeLimit></Settings>"
+                + $"<Actions Context=\"a\"><Exec><Command>{E(Tool)}</Command><Arguments>{E($"{Query} -l 1 -f \"{file}\"")}</Arguments></Exec></Actions></Task>";
+            Folder().RegisterTask(TaskName, xml, CreateOrUpdate, "SYSTEM", null, ServiceAccount).Run(null);
+            for (int i = 0; i < 50 && !File.Exists(file); i++) Thread.Sleep(100);
+            if (!File.Exists(file)) throw new InvalidOperationException("온도 기록을 시작하지 못했습니다.\n안전 모드를 쓰세요.");
         }
 
-        public void Dispose() { stop.Set(); if (thread.Join(5000)) stop.Dispose(); }
-
-        internal static string Format(GpuReading r)
+        public static void Stop()
         {
-            string N(double? v) => v?.ToString("0.##", CultureInfo.InvariantCulture) ?? "";
-            string B(bool? v) => v == null ? "" : v.Value ? "1" : "0";
-            return string.Join(",", r.Time.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture), N(r.Temperature), N(r.PowerPercent), N(r.PowerWatts), N(r.ClockMHz), B(r.Hot), B(r.PowerCut), "");
+            try
+            {
+                dynamic folder = Folder(), task;
+                try { task = folder.GetTask(TaskName); } catch (FileNotFoundException) { return; }     // 안전 모드였거나 이미 지웠다.
+                task.Stop(0);
+                for (int i = 0; i < 50 && task.State == Running; i++) Thread.Sleep(100);
+                folder.DeleteTask(TaskName, 0);
+            }
+            catch (Exception e) when (e is COMException || e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }     // 온도 없이도 나머지 결과는 만든다.
+        }
+
+        static dynamic Folder()
+        {
+            dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
+            service.Connect();
+            return service.GetFolder("\\");
+        }
+
+        // 기록을 맡기기 전에 한 번 읽어, 게임이 끝난 뒤에야 빈 기록을 알게 되는 일을 막는다.
+        static bool CanRead()
+        {
+            if (!Supported) return false;
+            using (var p = Process.Start(new ProcessStartInfo(Tool, Query) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+            {
+                var line = p.StandardOutput.ReadLineAsync();
+                if (line.Wait(10000)) return Parse(line.Result)?.Temperature != null;
+                try { p.Kill(); } catch (InvalidOperationException) { }
+                return false;
+            }
+        }
+
+        internal static bool IsHot(ulong reasons) => (reasons & 0x60) != 0;
+        internal static bool IsPowerCut(ulong reasons) => (reasons & 0x80) != 0;
+
+        internal static GpuReading Parse(string line)
+        {
+            // 도구가 멈출 때 마지막 줄이 잘릴 수 있다.
+            var p = (line ?? "").Split(',').Select(x => x.Trim()).ToArray();
+            if (p.Length != 6 || !p[5].StartsWith("0x") && !p[5].StartsWith("[") || p[5].StartsWith("0x") && p[5].Length != 18
+                || !DateTime.TryParseExact(p[0], "yyyy/MM/dd HH:mm:ss.fff", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out DateTime time)) return null;
+            double? N(int i) => double.TryParse(p[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : (double?)null;
+            var r = new GpuReading { Time = time, Temperature = N(1), PowerWatts = N(2), ClockMHz = (int?)N(4) };
+            if (N(3) > 0) r.PowerPercent = r.PowerWatts / N(3) * 100;
+            if (ulong.TryParse(p[5].Substring(Math.Min(2, p[5].Length)), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong reasons)) { r.Hot = IsHot(reasons); r.PowerCut = IsPowerCut(reasons); }
+            return r;
         }
 
         public static List<GpuReading> Read(string file)
         {
             var result = new List<GpuReading>();
             if (!File.Exists(file)) return result;
-            foreach (var p in File.ReadAllLines(file).Select(x => x.Split(',')))
-            {
-                // PC가 갑자기 꺼지면 마지막 줄이 잘릴 수 있다.
-                if (p.Length != 8 || !long.TryParse(p[0], NumberStyles.None, CultureInfo.InvariantCulture, out long time)) continue;
-                double? N(int i) => double.TryParse(p[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : (double?)null;
-                bool? B(int i) => p[i] == "" ? (bool?)null : p[i] == "1";
-                result.Add(new GpuReading { Time = DateTime.FromFileTime(time), Temperature = N(1), PowerPercent = N(2), PowerWatts = N(3), ClockMHz = (int?)N(4), Hot = B(5), PowerCut = B(6) });
-            }
+            using (var reader = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)))
+                for (string line; (line = reader.ReadLine()) != null;)
+                    if (Parse(line) is GpuReading r) result.Add(r);
             return result;
         }
 

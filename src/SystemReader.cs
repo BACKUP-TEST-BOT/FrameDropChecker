@@ -20,13 +20,7 @@ namespace FrameDropChecker
         static readonly string[] GameProcesses = { "TslGame", "TslGame_BE", "TslGame_UC", "ExecPubg", "BEService", "BEService_x64", "BEService_pubg" };
 
         // 프로세스 목록의 이름만 본다. 게임 프로세스를 열지 않는다.
-        public static bool IsGameRunning() => IsGameRunning(out _);
-        public static bool IsGameRunning(out bool playing)
-        {
-            var found = ProcessNames().Where(n => GameProcesses.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
-            playing = found.Contains("TslGame", StringComparer.OrdinalIgnoreCase);
-            return found.Count > 0;
-        }
+        public static bool IsGameRunning() => ProcessNames().Any(n => GameProcesses.Contains(n, StringComparer.OrdinalIgnoreCase));
 
         static List<string> ProcessNames()
         {

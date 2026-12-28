@@ -39,18 +39,18 @@ namespace FrameDropChecker
         {
             var plan = new List<FixItem>();
             if (PowerPlan.IsImprovable(f.PowerPlan) && f.HighPerformanceExists && !f.IsDualX3D)
-                plan.Add(new FixItem { Id = "power", Title = "전원 설정을 고성능으로 바꾸기", Note = "전기 사용과 발열이 조금 늘 수 있습니다.", Target = PowerPlan.HighPerformance.ToString(), OldExists = true, OldValue = f.PowerPlan.ToString() });
+                plan.Add(new FixItem { Id = "power", Title = "전원 설정을 고성능으로 바꾸기", Note = "전력과 발열이 조금 늘 수 있습니다.", Target = PowerPlan.HighPerformance.ToString(), OldExists = true, OldValue = f.PowerPlan.ToString() });
 
-            const string dvr = "Windows 게임 녹화 끄기", dvrNote = "Win+G 녹화를 쓸 수 없게 됩니다.";
+            const string dvr = "Windows 게임 녹화 끄기", dvrNote = "Win+G 녹화를 못 씁니다.";
             Registry(plan, "capture", dvr, dvrNote, SystemReader.DvrKey, "GameDVR_Enabled", "0", "DWord");
             Registry(plan, "capture", dvr, dvrNote, SystemReader.CaptureKey, "AppCaptureEnabled", "0", "DWord");
             if (f.BackgroundCapture.Exists) Registry(plan, "capture", dvr, dvrNote, SystemReader.CaptureKey, "HistoricalCaptureEnabled", "0", "DWord");
-            if (f.GameMode.Is(0)) Registry(plan, "game-mode", "Windows 게임 모드 켜기", "Windows 설정에서 언제든 끌 수 있습니다.", SystemReader.GameBarKey, "AutoGameModeEnabled", "1", "DWord");
+            if (f.GameMode.Is(0)) Registry(plan, "game-mode", "Windows 게임 모드 켜기", "게임 중 뒤쪽 작업을 줄입니다.", SystemReader.GameBarKey, "AutoGameModeEnabled", "1", "DWord");
             if (f.Gpus.Count >= 2 && f.GamePath != null)
             {
                 string kept = Regex.Replace(Convert.ToString(f.GpuPreference.Value) ?? "", @"GpuPreference=\d+;?", "");
                 if (kept != "" && !kept.EndsWith(";")) kept += ";";
-                Registry(plan, "gpu-preference", "배그를 고성능 그래픽카드로 실행하기", "Windows 그래픽 설정에서 언제든 바꿀 수 있습니다.", SystemReader.GpuKey, f.GamePath, kept + "GpuPreference=2;", "String");
+                Registry(plan, "gpu-preference", "배그를 고성능 그래픽카드로 실행하기", "성능이 좋은 쪽으로 고정합니다.", SystemReader.GpuKey, f.GamePath, kept + "GpuPreference=2;", "String");
             }
             return plan;
         }
@@ -90,7 +90,7 @@ namespace FrameDropChecker
         {
             if (string.IsNullOrEmpty(item.Path)) { item.OldValue = getPower().ToString(); return; }
             var now = SystemReader.Get(user.Root, item.Path, item.Name);
-            if (now.Exists && !IsRestorable(now.Kind)) throw new InvalidOperationException("그사이 설정 형식이 바뀌었습니다. 다시 점검해 주세요.");
+            if (now.Exists && !IsRestorable(now.Kind)) throw new InvalidOperationException("설정이 그사이 바뀌었습니다. 다시 점검하세요.");
             item.OldExists = now.Exists; item.OldValue = Convert.ToString(now.Value); item.OldKind = now.Kind;
         }
 
@@ -158,7 +158,7 @@ namespace FrameDropChecker
             return now.Exists && Convert.ToString(now.Value) == value;
         }
 
-        void RequireGameClosed() { if (gameRunning()) throw new InvalidOperationException("배그가 켜져 있습니다. 배그를 끄고 10초쯤 뒤에 다시 눌러 주세요."); }
+        void RequireGameClosed() { if (gameRunning()) throw new InvalidOperationException("배그가 켜져 있습니다.\n배그를 끄고 10초 뒤 다시 누르세요."); }
 
         static bool IsExpected(Exception e) => e is IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException || e is InvalidOperationException || e is System.ComponentModel.Win32Exception || e is FormatException || e is OverflowException || e is ArgumentException;
     }

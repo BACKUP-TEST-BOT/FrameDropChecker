@@ -90,7 +90,7 @@ namespace FrameDropChecker.Tests
         [Theory, InlineData(400, 220), InlineData(290, 100)] public void 빠른_화면이_일부뿐이면_급락으로_몰지_않고_알린다(double fast, double slow)
         {
             var all = Match(600); for (int i = 0; i < 600; i++) all[i].Fps = (i % 100 < 13 ? fast : slow) + i % 5;
-            var r = Run(all); Assert.Empty(r.Events); var f = DipAnalyzer.Describe(r, new Finding[0]).Single(); Assert.Equal(Level.Info, f.Level); Assert.Contains("전체적으로 낮은", f.Title);
+            var r = Run(all); Assert.Empty(r.Events); var f = DipAnalyzer.Describe(r, new Finding[0]).Single(); Assert.Equal(Level.Info, f.Level); Assert.Contains("전체적으로 낮", f.Title);
         }
 
         [Fact] public void 시작_화면을_빼도_경기의_급락은_남는다()

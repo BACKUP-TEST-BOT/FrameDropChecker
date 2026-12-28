@@ -32,25 +32,25 @@ namespace FrameDropChecker
         /// <summary>준비하는 도중에 닫혀 결과를 만들 수 없는 기록이 남아 있다.</summary>
         public bool WasInterrupted => !HasRecording && File.Exists(PreparingFile);
 
-        /// <summary>기록을 켜고, 기본 모드가 그래픽카드 상태를 함께 남길 파일의 위치를 돌려준다.</summary>
-        public string Start()
+        /// <summary>기록을 켠다. withGpu이면 그래픽카드 온도와 전력도 함께 남긴다(기본 모드).</summary>
+        public void Start(bool withGpu)
         {
             Discard();
-            if (new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace < RequiredBytes) throw new InvalidOperationException($"{Path.GetPathRoot(root)} 드라이브에 빈 공간이 3GB 이상 필요합니다.");
+            if (new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace < RequiredBytes) throw new InvalidOperationException($"{Path.GetPathRoot(root)} 드라이브 공간이 부족합니다.\n3GB 이상 비우세요.");
             // 기록마다 새 폴더를 써서, 지난 파일이 다른 프로그램에 잡혀 있어도 새로 시작할 수 있다.
             string folder = Path.Combine(root, DateTime.Now.ToString("yyyyMMdd-HHmmss"));
             Directory.CreateDirectory(folder);
             var paths = PerformanceLog.LocalPaths();
-            if (!paths.ContainsKey("core") || !paths.ContainsKey("process")) throw new InvalidOperationException("이 PC의 Windows 성능 기록 기능이 고장 나 있어 점검할 수 없습니다. 관리자 명령 프롬프트에서 lodctr /R 을 실행한 뒤 다시 시도하세요.");
+            if (!paths.ContainsKey("core") || !paths.ContainsKey("process")) throw new InvalidOperationException("Windows 성능 기록 기능이 고장 났습니다.\n관리자 명령 프롬프트에서 lodctr /R 을 실행하세요.");
             try
             {
                 File.WriteAllText(PreparingFile, "");
                 StartCounters(folder, paths);
                 GraphicsTrace.Start(Path.Combine(folder, "events.etl"));
+                if (withGpu) SensorLog.Start(Path.Combine(folder, SensorFile));
                 paths["folder"] = folder;
                 File.WriteAllText(StateFile, new JavaScriptSerializer().Serialize(paths), new UTF8Encoding(true));
                 File.Delete(PreparingFile);
-                return Path.Combine(folder, SensorFile);
             }
             catch { Discard(); throw; }
         }
@@ -77,7 +77,7 @@ namespace FrameDropChecker
             try { set.Delete(); } catch (Exception e) when (e is COMException || e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }     // 다음에 시작할 때 덮어쓴다.
         }
 
-        static void Stop() { GraphicsTrace.Stop(); StopCounters(); }
+        static void Stop() { GraphicsTrace.Stop(); StopCounters(); SensorLog.Stop(); }
 
         public List<Sample> Finish(SystemFacts facts, string gameName = "TslGame")
         {
@@ -85,7 +85,7 @@ namespace FrameDropChecker
             var paths = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(File.ReadAllText(StateFile));
             string folder = paths["folder"], events = Path.Combine(folder, "events.etl"); paths.Remove("folder");
             string counters = Directory.GetFiles(folder, "*.blg", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-            if (counters == null || !File.Exists(events)) throw new InvalidOperationException("기록 파일이 남아 있지 않습니다. 다시 점검해 주세요.");
+            if (counters == null || !File.Exists(events)) throw new InvalidOperationException("기록 파일이 없습니다. 다시 점검하세요.");
             var samples = SampleBuilder.Build(PerformanceLog.Read(counters, paths), GraphicsTrace.Read(events, gameName + ".exe"), facts, gameName);
             SensorLog.Merge(samples, SensorLog.Read(Path.Combine(folder, SensorFile)));
             return samples;

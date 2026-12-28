@@ -20,7 +20,7 @@ namespace FrameDropChecker
         public int GameSeconds, PlaySeconds, LoadingSkipped, LobbySeconds;
         public double? NormalFps, FastFps, OnePercentLow;
         public bool Usable;
-        public string Problem = "", Todo = "[다시 점검하기]를 누른 뒤 배그를 켜고 한 판 이상 진행하세요.";
+        public string Problem = "", Todo = "다시 점검하면서 한 판 이상 하세요.";
         public List<DipEvent> Events = new List<DipEvent>();
         public List<(string Cause, int Count, int Seconds)> Causes = new List<(string, int, int)>();
         public string MainCause => Causes.Count == 0 ? null : Causes[0].Cause;
@@ -68,7 +68,7 @@ namespace FrameDropChecker
             result.PlaySeconds = play.Count;
             if (play.Count < MinimumPlaySeconds) {
                 int behind = samples.Count(s => s.Game && !s.Foreground);
-                result.Problem = $"경기 기록이 {play.Count}초뿐입니다. " + (behind > play.Count ? $"배그가 다른 창 뒤에 있던 {behind}초는 뺐습니다." : "한 판 이상 진행해야 합니다.");
+                result.Problem = $"경기 기록이 {play.Count}초뿐입니다." + (behind > play.Count ? $" 배그가 다른 창 뒤에 있던 {behind}초는 뺐습니다." : "");
                 return result;
             }
 
@@ -217,7 +217,7 @@ namespace FrameDropChecker
                 case "driver": return "장치 드라이버가 CPU를 붙잡음";
                 case "video-memory": return "그래픽 메모리가 가득 참";
                 case "gpu": return "그래픽카드 성능 한계";
-                case "cpu": return "CPU 처리 속도 한계 (메모리 용량 부족은 아님)";
+                case "cpu": return "CPU 성능 한계 (메모리 용량 부족은 아님)";
                 case "mixed": return "CPU와 그래픽카드가 함께 바쁨";
                 default: return "원인을 가르지 못함";
             }
@@ -227,30 +227,30 @@ namespace FrameDropChecker
         {
             switch (id)
             {
-                case "cpu-throttle": return "CPU 쿨러와 서멀구리스, BIOS 전력 제한을 확인하고 전원 설정을 고성능으로 바꾸세요.";
+                case "cpu-throttle": return "CPU 쿨러와 BIOS 전력 제한을 확인하세요.";
                 case "gpu-heat": return HeatTodo;
                 case "gpu-power": return PowerTodo;
                 case "memory":
                     // 남은 메모리는 넉넉한데 걸렸다면 용량이 아니라 가상 메모리를 합친 한도가 찬 것이다.
-                    if (lowestMemoryMB >= 2000) return "시스템 고급 설정 > 성능 > 가상 메모리에서 자동 관리를 켜고 PC를 다시 시작하세요.";
-                    return "게임 중 브라우저 등 다른 프로그램을 끄세요. " + (facts.Any(x => x.Id == "memory-size" && x.Level == Level.Good) ? "메모리 용량은 넉넉한 PC이니 위에 나온 프로그램부터 확인하세요." : "배그 혼자 대부분을 쓰고 있거나 반복되면 메모리를 32GB로 늘리세요.");
-                case "disk": return facts.Any(x => x.Id == "disk" && x.Level == Level.Good) ? "게임 중에는 다운로드와 파일 복사를 멈추고, SSD 빈 공간과 상태를 확인하세요." : "배그를 SSD로 옮기고, 게임 중에는 다운로드와 파일 복사를 멈추세요.";
-                case "background": return antivirus ? "MsMpEng는 Windows 보안의 바이러스 검사입니다. 끄지 말고, 검사가 끝난 뒤 게임하세요." : "그 프로그램을 끄고 다시 비교하세요. 이름을 모르는 프로그램이면 먼저 무엇인지 확인하세요.";
-                case "driver": return "랜카드, 사운드, 메인보드 칩셋 드라이버를 최신으로 바꾸고 쓰지 않는 USB 장치를 빼세요.";
-                case "video-memory": return "배그 텍스처를 한 단계 낮추고 브라우저를 끄세요.";
-                case "gpu": return "배그 렌더링 스케일, 안티앨리어싱, 그림자를 낮추세요. 그래픽카드 팬과 먼지, 보조전원 케이블도 확인하세요.";
+                    if (lowestMemoryMB >= 2000) return "시스템 고급 설정 > 성능 > 가상 메모리에서 자동 관리를 켜세요.";
+                    return "게임 중 다른 프로그램을 끄세요." + (facts.Any(x => x.Id == "memory-size" && x.Level == Level.Good) ? "" : " 반복되면 메모리를 32GB로 늘리세요.");
+                case "disk": return facts.Any(x => x.Id == "disk" && x.Level == Level.Good) ? "게임 중 다운로드를 멈추고 SSD 빈 공간을 확인하세요." : "배그를 SSD로 옮기고 게임 중 다운로드를 멈추세요.";
+                case "background": return antivirus ? "Windows 바이러스 검사(MsMpEng)입니다. 끄지 말고 끝난 뒤 게임하세요." : "그 프로그램을 끄세요.";
+                case "driver": return "랜카드, 사운드, 칩셋 드라이버를 업데이트하세요.";
+                case "video-memory": return "배그 텍스처를 한 단계 낮추세요.";
+                case "gpu": return "배그 렌더링 스케일, 안티앨리어싱, 그림자를 낮추세요.";
                 case "cpu":
                     var suspects = facts.Where(x => x.Level == Level.Critical && new[] { "memory-speed", "memory-single", "disk-hdd" }.Contains(x.Id)).ToList();
                     return suspects.Count > 0
-                        ? "그래픽카드를 바꿔도 거의 좋아지지 않습니다. 이것부터 고치세요: " + string.Join(" ", suspects.Select(x => x.Todo))
-                        : "그래픽카드를 바꿔도 거의 좋아지지 않습니다. 배그 그림자·효과·가시 거리를 매우 낮음으로 바꾸고, 최대 프레임을 모니터 주사율로 제한하세요.";
-                case "mixed": return "배그 그래픽 옵션을 모두 매우 낮음으로 바꾸고 다시 점검해 비교하세요.";
-                default: return "그래픽카드 사용률이 기록되지 않아 원인을 가르지 못했습니다. PC를 다시 시작한 뒤 한 번 더 점검하세요.";
+                        ? string.Join(" ", suspects.Select(x => x.Todo))
+                        : "배그 그림자·효과·가시 거리를 매우 낮음으로 바꾸세요.";
+                case "mixed": return "배그 그래픽 옵션을 모두 매우 낮음으로 바꾸세요.";
+                default: return "PC를 다시 시작한 뒤 다시 점검하세요.";
             }
         }
 
-        const string HeatTodo = "그래픽카드 팬이 도는지, 먼지가 쌓였는지, 케이스에 바람이 통하는지 확인하세요. 오래 쓴 카드라면 서멀구리스를 새로 바르고 오버클럭은 끄세요.";
-        const string PowerTodo = "그래픽카드 보조전원 케이블을 뺐다가 끝까지 다시 꽂고, 한 줄에서 갈라진 케이블 대신 따로 된 케이블을 쓰세요. 그래도 같으면 파워 용량과 상태를 점검받으세요.";
+        const string HeatTodo = "그래픽카드 팬과 먼지를 확인하고 오버클럭을 끄세요.";
+        const string PowerTodo = "보조전원 케이블을 다시 꽂으세요. 그대로면 파워를 점검받으세요.";
 
         /// <summary>급락과 상관없이, 게임하는 동안 부품이 정상으로 돌았는지 본다.</summary>
         public static List<Finding> DescribeHardware(IReadOnlyList<Sample> samples)
@@ -262,19 +262,19 @@ namespace FrameDropChecker
 
             int slow = game.Count(s => s.CpuLimit < 95);
             string cpuPower = game.Average(s => s.CpuPowerWatts) is double w ? $" CPU 전력은 평균 {w:0}W입니다." : "";
-            if (slow >= game.Count * 0.05) r.Add(new Finding(Level.Warning, "cpu-speed", "게임 중 CPU 속도가 강제로 낮아졌습니다", $"게임한 {Time(game.Count)} 중 {Time(slow)} 동안 열이나 전력 제한에 걸렸습니다." + cpuPower, "CPU 쿨러 장착, 먼지, 서멀구리스와 BIOS 전력 제한을 확인하세요."));
-            else if (game.Any(s => s.CpuLimit != null)) r.Add(new Finding(Level.Good, "cpu-speed", "게임 중 CPU 속도", "열이나 전력 때문에 느려진 구간이 거의 없습니다." + cpuPower));
+            if (slow >= game.Count * 0.05) r.Add(new Finding(Level.Warning, "cpu-speed", "게임 중 CPU 속도가 강제로 낮아졌습니다", $"{Time(game.Count)} 중 {Time(slow)} 동안 열이나 전력 제한에 걸렸습니다." + cpuPower, "CPU 쿨러와 BIOS 전력 제한을 확인하세요."));
+            else if (game.Any(s => s.CpuLimit != null)) r.Add(new Finding(Level.Good, "cpu-speed", "게임 중 CPU 속도", "정상입니다." + cpuPower));
 
             if (game.All(s => s.GpuTemp == null))
             {
-                r.Add(new Finding(Level.Unknown, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", "기록이 없습니다. 안전 모드에서는 기록하지 않습니다.", "그래픽카드가 의심되면 기본 모드로 점검하세요. 기본 모드는 계정이 정지될 위험이 있습니다."));
+                r.Add(new Finding(Level.Unknown, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", "기록이 없습니다.", "기본 모드로 점검하세요. (NVIDIA 전용)"));
                 return r;
             }
             int hot = game.Count(s => s.GpuHot == true), cut = game.Count(s => s.GpuPowerCut == true);
-            string values = $"온도는 평균 {game.Average(s => s.GpuTemp):0}도, 최고 {game.Max(s => s.GpuTemp):0}도입니다."
-                + (game.Average(s => s.GpuPowerPercent) is double p ? $" 전력은 한도의 평균 {p:0}%, 최고 {game.Max(s => s.GpuPowerPercent):0}%입니다." : "");
-            if (hot >= game.Count * 0.05) r.Add(new Finding(Level.Critical, "gpu-heat", "그래픽카드가 뜨거워 속도를 낮췄습니다", $"게임한 {Time(game.Count)} 중 {Time(hot)} 동안 그랬습니다. " + values, HeatTodo));
-            if (cut >= 3) r.Add(new Finding(Level.Critical, "gpu-power", "그래픽카드에 전력이 제대로 들어오지 않습니다", $"게임한 {Time(game.Count)} 중 {Time(cut)} 동안 전력 문제로 속도를 낮췄습니다. " + values, PowerTodo));
+            string values = $"온도 평균 {game.Average(s => s.GpuTemp):0}도, 최고 {game.Max(s => s.GpuTemp):0}도."
+                + (game.Average(s => s.GpuPowerPercent) is double p ? $" 전력 평균 {p:0}%, 최고 {game.Max(s => s.GpuPowerPercent):0}%." : "");
+            if (hot >= game.Count * 0.05) r.Add(new Finding(Level.Critical, "gpu-heat", "그래픽카드가 뜨거워 속도를 낮췄습니다", $"{Time(game.Count)} 중 {Time(hot)}. " + values, HeatTodo));
+            if (cut >= 3) r.Add(new Finding(Level.Critical, "gpu-power", "그래픽카드에 전력이 제대로 들어오지 않습니다", $"{Time(game.Count)} 중 {Time(cut)}. " + values, PowerTodo));
             if (r.All(x => x.Id != "gpu-heat" && x.Id != "gpu-power")) r.Add(new Finding(Level.Good, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", values));
             return r;
         }
@@ -285,12 +285,12 @@ namespace FrameDropChecker
             if (!s.Usable) { r.Add(new Finding(Level.Unknown, "session", "프레임 급락은 확인하지 못했습니다", s.Problem, s.Todo)); return r; }
             if (s.Events.Count == 0 && s.NormalFps < s.FastFps * DipRatio)
             {
-                r.Add(new Finding(Level.Info, "session", "순간적인 급락보다 전체적으로 낮은 상태로 보입니다", $"대부분 {s.NormalFps:0} 프레임 근처였고, 가장 빠를 때는 {s.FastFps:0} 프레임이 넘었습니다. 로비나 관전 화면에서만 빨랐다면 정상입니다.", "경기 내내 느리게 느껴졌다면 아래의 메모리와 CPU 항목을 먼저 확인하세요."));
+                r.Add(new Finding(Level.Info, "session", "프레임이 전체적으로 낮습니다", $"평소 {s.NormalFps:0}, 최고 {s.FastFps:0} 프레임입니다.", "메모리와 CPU 항목을 먼저 확인하세요."));
                 return r;
             }
             if (s.Events.Count == 0)
             {
-                r.Add(new Finding(Level.Good, "session", "이번 기록에서는 프레임 급락이 없었습니다", $"평소 {s.NormalFps:0} 프레임이었고, 그 70% 아래로 떨어진 순간이 없었습니다."));
+                r.Add(new Finding(Level.Good, "session", "프레임 급락이 없었습니다", $"평소 {s.NormalFps:0} 프레임입니다."));
                 return r;
             }
             for (int i = 0; i < s.Causes.Count; i++)
@@ -298,15 +298,15 @@ namespace FrameDropChecker
                 var (cause, count, seconds) = s.Causes[i];
                 var events = s.Events.Where(e => e.Cause == cause).ToList();
                 string names = string.Join(", ", events.Where(e => e.Program != null).Select(e => e.Program).Distinct().Take(3));
-                string evidence = $"프레임이 급락한 {s.Events.Count}번 중 {count}번, 모두 {seconds}초가 여기에 해당합니다. 평소 {s.NormalFps:0} 프레임에서 최저 {events.Min(e => e.LowestFps):0}까지 떨어졌습니다." + (names == "" ? "" : $" 가장 바빴던 프로그램: {names}");
+                string evidence = $"급락 {s.Events.Count}번 중 {count}번, {seconds}초. {s.NormalFps:0} → {events.Min(e => e.LowestFps):0} 프레임." + (names == "" ? "" : $" 프로그램: {names}");
                 double? lowest = events.Min(e => e.LowestMemoryMB);
                 if (cause == "memory")
                 {
                     var most = events.OrderByDescending(e => e.TopMemoryMB ?? 0).First();
-                    if (lowest != null) evidence += $" 그때 남은 메모리는 최저 {lowest:0}MB였습니다.";
-                    if (most.MemoryProgram != null) evidence += $" 메모리 사용: 배그 {most.GameMemoryMB / 1024:0.0}GB, 다른 프로그램 중 최대는 {most.MemoryProgram} {most.TopMemoryMB / 1024:0.0}GB.";
+                    if (lowest != null) evidence += $" 남은 메모리 {lowest:0}MB.";
+                    if (most.MemoryProgram != null) evidence += $" 배그 {most.GameMemoryMB / 1024:0.0}GB, {most.MemoryProgram} {most.TopMemoryMB / 1024:0.0}GB 사용.";
                 }
-                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "급락의 주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, names.Contains("MsMpEng"), lowest)));
+                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, names.Contains("MsMpEng"), lowest)));
             }
             return r;
         }

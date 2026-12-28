@@ -38,7 +38,7 @@ namespace FrameDropChecker
                 if (items.Count == 0) continue;
                 html.Append($"<details{(level.Level <= Level.Info ? " open" : "")}><summary>{level.Name} <span>{items.Count}건</span></summary><ul>");
                 foreach (var x in items)
-                    html.Append($"<li><span class='mark {level.Css}' aria-hidden='true'>{level.Icon}</span><div><h3>{E(x.Title)}</h3><p>{E(x.Evidence)}</p>{(x.Todo == "" ? "" : $"<p><b>할 일</b> {E(x.Todo)}</p>")}</div></li>");
+                    html.Append($"<li><span class='mark {level.Css}' aria-hidden='true'>{level.Icon}</span><div><h3>{E(x.Title)}</h3><p>{E(x.Evidence)}</p>{(x.Todo == "" ? "" : $"<p><b>해결</b> {E(x.Todo)}</p>")}</div></li>");
                 html.Append("</ul></details>");
             }
 
@@ -48,14 +48,14 @@ namespace FrameDropChecker
                 foreach (var e in session.Events.OrderByDescending(x => x.Seconds * (session.NormalFps.Value - x.LowestFps)).Take(30).OrderBy(x => x.Start))
                     html.Append($"<tr><td>{e.Start:HH:mm:ss}</td><td>{e.Seconds}초</td><td>{e.LowestFps:0}</td><td>{e.WorstMs:0}ms</td><td>{E(DipAnalyzer.CauseName(e.Cause) + (e.Program == null ? "" : " (" + e.Program + ")"))}</td></tr>");
                 html.Append("</tbody></table></div>");
-                if (session.Events.Count > 30) html.Append($"<p class='note'>모두 {session.Events.Count}번 중 영향이 큰 30번만 보여 줍니다.</p>");
+                if (session.Events.Count > 30) html.Append($"<p class='note'>{session.Events.Count}번 중 영향이 큰 30번</p>");
             }
-            if (session.LoadingSkipped > 0) html.Append($"<p class='note'>맵을 불러오는 화면과 그 직후로 보이는 {session.LoadingSkipped}개 구간은 뺐습니다.</p>");
-            if (session.Usable && session.LobbySeconds > 0) html.Append($"<p class='note'>{session.LobbySeconds}초는 30 또는 60 프레임에 고정되어 있어 로비로 보고 뺐습니다. 경기 중이었다면 렉이 아니라 프레임 제한에 걸린 것이니 배그와 그래픽 드라이버의 최대 프레임 설정을 확인하세요.</p>");
+            if (session.LoadingSkipped > 0) html.Append($"<p class='note'>맵 로딩 {session.LoadingSkipped}개 구간 제외</p>");
+            if (session.Usable && session.LobbySeconds > 0) html.Append($"<p class='note'>로비로 보이는 {session.LobbySeconds}초 제외. 경기 중이었다면 배그와 그래픽 드라이버의 프레임 제한을 확인하세요.</p>");
 
             if (samples.Any(s => s.Game))
             {
-                if (session.Events.Count > 0) html.Append("<h2>시간에 따른 변화</h2><p class='note'><span class='swatch'></span>회색은 프레임이 급락한 구간입니다. 그래프 위에 마우스를 올리면 그 순간의 값이 보입니다.</p>");
+                if (session.Events.Count > 0) html.Append("<h2>시간에 따른 변화</h2><p class='note'><span class='swatch'></span>회색: 프레임 급락 구간</p>");
                 else html.Append("<h2>시간에 따른 변화</h2>");
                 html.Append("<div id='charts'></div><details id='tablebox'><summary>그래프 값을 표로 보기</summary><div class='scroll'><table id='datatable'></table></div></details>");
             }
@@ -68,7 +68,7 @@ namespace FrameDropChecker
                 ("배그 드라이브", facts.GameDrive == null ? null : $"{facts.GameDrive}: {facts.DiskType}"),
                 ("모니터", facts.RefreshRate == 0 ? null : facts.RefreshRate + "Hz")
             }) html.Append($"<tr><th>{name}</th><td>{E(string.IsNullOrEmpty(value) ? "확인 못 함" : value)}</td></tr>");
-            html.Append("</table></div><h2>이 결과를 읽을 때</h2><p class='note'>원인은 급락한 순간에 함께 나타난 변화로 추정한 것입니다. 비행기, 낙하, 교전처럼 불러올 것이 많은 순간에는 정상 PC도 프레임이 어느 정도 떨어집니다. 한 번에 하나씩 바꾸고 다시 점검해야 효과를 알 수 있습니다. 이 파일에는 PC 이름, 사용자 이름, 일련번호를 넣지 않았습니다.</p></main>");
+            html.Append("</table></div><h2>참고</h2><p class='note'>원인은 추정입니다. 한 번에 하나씩 바꾸고 다시 점검하세요.</p></main>");
             if (samples.Any(s => s.Game))
                 html.Append("<script>const P=").Append(ChartData(samples, session)).Append(";\n").Append(Resource("report.js")).Append("</script>");
             return html.Append("</body></html>").ToString();
