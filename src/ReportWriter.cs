@@ -28,7 +28,7 @@ namespace FrameDropChecker
             string E(object text) => WebUtility.HtmlEncode(Convert.ToString(text));
             var html = new StringBuilder();
             html.Append("<!DOCTYPE html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>프레임 점검 결과</title><style>").Append(Resource("report.css")).Append("</style></head><body><main>");
-            html.Append($"<h1>{E(Headline(findings))}</h1><p class='sub'>{DateTime.Now:yyyy-MM-dd HH:mm} 점검");
+            html.Append($"<h1>{E(Headline(findings))}</h1><p class='sub'>{DateTime.Now:yyyy-MM-dd HH:mm} 점검, 버전 {Updater.Current.ToString(3)}");
             if (session.Usable) html.Append($", 경기 {session.PlaySeconds / 60}분 기록, 평소 {session.NormalFps:0} 프레임, 하위 1% {session.OnePercentLow:0} 프레임");
             html.Append("</p>");
 

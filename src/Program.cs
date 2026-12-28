@@ -27,13 +27,19 @@ namespace FrameDropChecker
             {
                 return new WindowsRecorder().Discard() ? 0 : 1;
             }
+            string setup;
             using (new Mutex(true, "FrameDropChecker.SingleInstance", out bool first))
             {
                 if (!first) { NoticeForm.ShowFor(5, "이미 켜져 있습니다", "작업 표시줄에서 프레임 점검기를 찾아 주세요."); return 0; }
-                try { using (var user = new UserContext()) Application.Run(new MainForm(user)); }
+                setup = Updater.Prepare();
+                if (setup == null) try { using (var user = new UserContext()) Application.Run(new MainForm(user)); }
                 catch (Exception e) when (e is InvalidOperationException || e is UnauthorizedAccessException || e is System.Security.SecurityException)
                 { NoticeForm.ShowFor(20, "프로그램을 시작하지 못했습니다", e.Message); return 1; }
             }
+            // 설치 프로그램은 이 프로그램이 켜져 있으면 멈추므로, 중복 실행 표시를 놓은 뒤에 시작한다.
+            if (setup != null)
+                try { Updater.Install(setup); }
+                catch (System.ComponentModel.Win32Exception) { NoticeForm.ShowFor(10, "새 버전을 설치하지 못했습니다", "프로그램을 다시 열면 지금 버전으로 점검할 수 있습니다."); return 1; }
             return 0;
         }
     }

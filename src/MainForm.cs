@@ -38,7 +38,7 @@ namespace FrameDropChecker
             this.user = user;
             fixer = new SettingFixer(user);
             SuspendLayout();
-            Text = "프레임 점검기";
+            Text = "프레임 점검기 " + Updater.Current.ToString(3);
             Font = new Font("Malgun Gothic", 10.5f);
             AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(600, 560); MinimumSize = new Size(480, 460);

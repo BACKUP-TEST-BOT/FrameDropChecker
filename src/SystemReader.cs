@@ -57,7 +57,9 @@ namespace FrameDropChecker
                 {
                     if (!Text(o, "PNPDeviceID").StartsWith("PCI", StringComparison.OrdinalIgnoreCase)) continue;
                     string date = Text(o, "DriverDate");
-                    f.Gpus.Add(new Gpu { Name = Text(o, "Name"), Hz = (int)Number(o, "CurrentRefreshRate"), DriverDate = date == "" ? (DateTime?)null : ManagementDateTimeConverter.ToDateTime(date) });
+                    var gpu = new Gpu { Name = Text(o, "Name"), Vendor = Regex.Match(Text(o, "PNPDeviceID"), "VEN_([0-9A-F]{4})", RegexOptions.IgnoreCase).Groups[1].Value.ToUpperInvariant(), Hz = (int)Number(o, "CurrentRefreshRate"), DriverDate = date == "" ? (DateTime?)null : ManagementDateTimeConverter.ToDateTime(date) };
+                    f.Gpus.Add(gpu);
+                    Try(() => gpu.DriverInstalled = InstalledAt(Text(o, "PNPDeviceID")));
                 }
             });
             Try(() => f.VideoMemoryMB = VideoMemoryMB());
@@ -77,7 +79,8 @@ namespace FrameDropChecker
             if (f.GamePath != null) f.GpuPreference = Get(user.Root, GpuKey, f.GamePath);
             f.HardwareErrors = CountEvents("Microsoft-Windows-WHEA-Logger");
             f.CpuLimitEvents = CountEvents("Microsoft-Windows-Kernel-Processor-Power", 37);
-            f.GpuErrors = Sum(CountEvents("Display", 4101), CountEvents("nvlddmkm", 13, 14, 153), CountEvents("amdwddmg"), CountEvents("amdkmdag"));
+            var gpuErrors = new[] { ReadEvents("Display", 4101), ReadEvents("nvlddmkm", 13, 14, 153), ReadEvents("amdwddmg"), ReadEvents("amdkmdag") };
+            if (gpuErrors.All(x => x != null)) f.SetGpuErrors(gpuErrors.SelectMany(x => x).ToList());
             f.DiskErrors = Sum(CountEvents("disk", 7, 11, 51, 153), CountEvents("storahci", 129), CountEvents("stornvme", 11, 129));
             Try(() => f.Programs = ProcessNames());
             var link = NvidiaLink.Read();
@@ -172,16 +175,43 @@ namespace FrameDropChecker
             return map;
         }
 
-        static int? CountEvents(string provider, params int[] ids)
+        internal static string VendorOf(string driver)
+        {
+            if (driver.StartsWith("nv", StringComparison.OrdinalIgnoreCase)) return "10DE";
+            if (driver.StartsWith("amd", StringComparison.OrdinalIgnoreCase) || driver.StartsWith("ati", StringComparison.OrdinalIgnoreCase)) return "1002";
+            return driver.StartsWith("ig", StringComparison.OrdinalIgnoreCase) ? "8086" : null;
+        }
+
+        // 드라이버 날짜는 제조사가 만든 날이므로, 이 PC에 마지막으로 설치한 때는 장치 속성에서 읽는다.
+        static DateTime? InstalledAt(string device)
+        {
+            using (var entity = new ManagementObject(@"root\cimv2", "Win32_PnPEntity.DeviceID=\"" + device.Replace(@"\", @"\\") + "\"", null))
+            using (var input = entity.GetMethodParameters("GetDeviceProperties"))
+            {
+                input["devicePropertyKeys"] = new[] { "DEVPKEY_Device_InstallDate" };
+                using (var output = entity.InvokeMethod("GetDeviceProperties", input, null))
+                    return ((ManagementBaseObject[])output["deviceProperties"]).Select(p => (DateTime?)ManagementDateTimeConverter.ToDateTime(Text(p, "Data"))).FirstOrDefault();
+            }
+        }
+
+        static int? CountEvents(string provider, params int[] ids) => ReadEvents(provider, ids)?.Count;
+
+        static List<(string Source, string Vendor, DateTime Time)> ReadEvents(string provider, params int[] ids)
         {
             string id = ids.Length == 0 ? "" : " and (" + string.Join(" or ", ids.Select(i => "EventID=" + i)) + ")";
             string query = $"*[System[Provider[@Name='{provider}'] and (Level=1 or Level=2 or Level=3) and TimeCreated[timediff(@SystemTime) <= 1209600000]{id}]]";
             try
             {
-                int count = 0;
+                var found = new List<(string, string, DateTime)>();
                 using (var reader = new EventLogReader(new EventLogQuery("System", PathType.LogName, query)))
-                    for (var e = reader.ReadEvent(); e != null; e = reader.ReadEvent()) { count++; e.Dispose(); }
-                return count;
+                    for (var e = reader.ReadEvent(); e != null; e = reader.ReadEvent())
+                        using (e)
+                        {
+                            // 4101은 응답하지 않은 드라이버의 이름을 첫 값으로 남긴다.
+                            string driver = provider == "Display" && e.Properties.Count > 0 ? Convert.ToString(e.Properties[0].Value) : provider;
+                            found.Add(($"{provider} {e.Id}", VendorOf(driver), e.TimeCreated ?? DateTime.Now));
+                        }
+                return found;
             }
             catch (Exception e) when (e is EventLogException || e is UnauthorizedAccessException) { Trace.WriteLine(e); return null; }
         }

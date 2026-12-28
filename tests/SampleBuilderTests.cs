@@ -44,6 +44,13 @@ namespace FrameDropChecker.Tests
             Assert.Equal(37.5, s.GameCpu); Assert.Equal(7.5, s.OtherCpu); Assert.Equal("chrome", s.TopProgram); Assert.Equal(5, s.TopCpu); Assert.Equal(60, s.CoreMax); Assert.Equal(55, s.Gpu); Assert.Equal(2, s.DiskReadMs); Assert.Equal(3, s.DiskReadMBs);
         }
 
+        [Fact] public void 프로그램별_메모리를_이름으로_합친다()
+        {
+            var rows = Rows(3, (i, r) => r.Values["memory"] = new List<KeyValuePair<string, double>> { V("TslGame", 8.0 * (1 << 30)), V("chrome", 1 << 30), V("chrome#1", 1 << 30), V("Discord", 1.5 * (1 << 30)), V("_Total", 20.0 * (1 << 30)) });
+            var s = SampleBuilder.Build(rows, Trace((0, 2, 100)), Facts, "TslGame")[0];
+            Assert.Equal(8192, s.GameMemoryMB); Assert.Equal("chrome", s.TopMemoryProgram); Assert.Equal(2048, s.TopMemoryMB);
+        }
+
         [Fact] public void 프로세스_번호가_바뀌며_튄_값은_믿지_않는다()
         { var s = SampleBuilder.Build(Rows(3, (i, r) => r.Values["process"][2] = V("chrome#1", 90000)), Trace((0, 2, 100)), Facts, "TslGame")[0]; Assert.Equal(7.5, s.OtherCpu); Assert.Null(s.TopProgram); }
 

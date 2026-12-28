@@ -67,7 +67,17 @@ namespace FrameDropChecker
 
             Events(f.HardwareErrors, Level.Critical, "hardware-errors", "하드웨어 오류 기록", "CPU와 메모리의 오버클럭이나 언더볼팅을 기본값으로 돌리고, 계속 늘어나면 부품 점검을 받으세요.");
             Events(f.CpuLimitEvents, Level.Warning, "cpu-limit-events", "CPU 속도가 강제로 제한된 기록", "CPU 쿨러 장착, 먼지, BIOS 전력 제한을 확인하세요. 노트북이면 정품 충전기를 연결하세요.");
-            Events(f.GpuErrors, Level.Warning, "gpu-errors", "그래픽 드라이버 오류 기록", "그래픽카드 오버클럭을 끄고 드라이버를 새로 설치하세요. 계속되면 보조전원 케이블을 확인하세요.");
+            const string gpuErrors = "그래픽 드라이버 오류 기록";
+            if (f.GpuErrors > 0)
+            {
+                bool reinstalled = f.GpuDriverInstalled > DateTime.Now.AddDays(-14);
+                Add(Level.Warning, "gpu-errors", reinstalled ? "드라이버를 새로 깐 뒤에도 그래픽 오류가 났습니다" : gpuErrors + "이 있습니다",
+                    (reinstalled ? $"{f.GpuDriverInstalled:M월 d일 HH:mm}에 드라이버를 설치한 뒤 " : "최근 14일 동안 ") + $"{f.GpuErrors}건입니다. 마지막은 {f.LastGpuError:M월 d일 HH:mm}, 가장 많은 기록은 {f.GpuErrorSource}입니다.",
+                    reinstalled ? "드라이버를 또 깔 필요는 없습니다. 그래픽카드 오버클럭과 언더볼팅을 기본값으로 돌리고, 보조전원 케이블을 다시 꽂으세요. 그래도 늘어나면 그래픽카드와 파워를 점검받으세요."
+                                : "그래픽카드 오버클럭을 끄고 드라이버를 새로 설치하세요. 계속되면 보조전원 케이블을 확인하세요.");
+            }
+            else if (f.OldGpuErrors > 0) Add(Level.Good, "gpu-errors", gpuErrors, $"지금 드라이버를 설치한 뒤로는 없습니다. 그 전에 남은 {f.OldGpuErrors}건은 지난 기록이라 신경 쓰지 않아도 됩니다.");
+            else Events(f.GpuErrors, Level.Warning, "gpu-errors", gpuErrors, "");
             Events(f.DiskErrors, Level.Warning, "disk-errors", "저장장치 오류 기록", "중요한 자료를 백업하고 케이블 연결과 SSD 상태를 확인하세요.");
             void Events(int? count, Level level, string id, string name, string todo)
             {

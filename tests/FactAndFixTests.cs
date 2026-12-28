@@ -35,6 +35,30 @@ namespace FrameDropChecker.Tests
         [Fact] public void 아무것도_읽지_못해도_확인_못_함으로_알린다() { var r = FactRules.Evaluate(new SystemFacts()); Assert.DoesNotContain(r, x => x.Level == Level.Critical || x.Level == Level.Warning); Assert.True(r.Count(x => x.Level == Level.Unknown) >= 6); }
     }
 
+    public class GpuErrorTests
+    {
+        static readonly DateTime Installed = DateTime.Now.AddDays(-2);
+        static Finding Check(DateTime? installed, params (string Source, string Vendor, DateTime Time)[] errors)
+        {
+            var f = new SystemFacts { Gpus = { new Gpu { Name = "iGPU", Vendor = "1002", DriverInstalled = DateTime.Now }, new Gpu { Name = "RTX", Vendor = "10DE", DriverInstalled = installed } } };
+            f.SetGpuErrors(errors); return FactRules.Evaluate(f).Single(x => x.Id == "gpu-errors");
+        }
+
+        [Fact] public void 드라이버를_새로_깔기_전의_오류는_문제로_보지_않는다()
+        { var x = Check(Installed, ("nvlddmkm 153", "10DE", Installed.AddDays(-1)), ("nvlddmkm 153", "10DE", Installed.AddMinutes(5))); Assert.Equal(Level.Good, x.Level); Assert.Contains("2건", x.Evidence); }
+
+        [Fact] public void 새로_깐_뒤에도_나는_오류는_재설치를_또_권하지_않는다()
+        {
+            var x = Check(Installed, ("nvlddmkm 153", "10DE", Installed.AddDays(-1)), ("nvlddmkm 153", "10DE", Installed.AddDays(1)));
+            Assert.Equal(Level.Warning, x.Level); Assert.Contains("1건", x.Evidence); Assert.Contains("nvlddmkm 153", x.Evidence); Assert.DoesNotContain("새로 설치", x.Todo); Assert.Contains("케이블", x.Todo);
+        }
+
+        [Fact] public void 오래된_드라이버에서_나는_오류는_새로_설치를_권한다() => Assert.Contains("새로 설치", Check(DateTime.Now.AddDays(-200), ("nvlddmkm 14", "10DE", DateTime.Now.AddDays(-1))).Todo);
+        [Fact] public void 설치한_때를_모르면_오류를_숨기지_않는다() => Assert.Equal(Level.Warning, Check(null, ("nvlddmkm 14", "10DE", DateTime.Now.AddDays(-1))).Level);
+        [Fact] public void 다른_그래픽카드의_설치_시각으로_오류를_지우지_않는다() => Assert.Equal(Level.Warning, Check(Installed, ("Display 4101", "10DE", Installed.AddDays(1))).Level);
+        [Theory, InlineData("nvlddmkm", "10DE"), InlineData("amdwddmg", "1002"), InlineData("igfxn", "8086"), InlineData("other", null)] public void 드라이버_이름에서_제조사를_안다(string name, string vendor) => Assert.Equal(vendor, SystemReader.VendorOf(name));
+    }
+
     public sealed class SettingFixerTests : IDisposable
     {
         const string TestRoot = @"Software\FrameDropCheckerTest";

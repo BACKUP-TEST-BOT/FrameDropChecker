@@ -11,6 +11,8 @@ namespace FrameDropChecker
         public double LowestFps, WorstMs;
         public string Cause;
         public string Program;
+        public double? LowestMemoryMB, GameMemoryMB, TopMemoryMB;
+        public string MemoryProgram;
     }
 
     public sealed class SessionResult
@@ -88,10 +90,12 @@ namespace FrameDropChecker
             foreach (var g in dips)
             {
                 string cause = FindCause(g, calm, videoMemoryMB);
+                var most = g.OrderByDescending(s => s.TopMemoryMB ?? 0).First();
                 result.Events.Add(new DipEvent
                 {
                     Start = g[0].Time, End = g.Last().Time, Seconds = (int)Math.Round((g.Last().Time - g[0].Time).TotalSeconds) + 1,
                     LowestFps = g.Min(s => s.Fps.Value), WorstMs = g.Max(s => s.WorstMs ?? 0), Cause = cause,
+                    LowestMemoryMB = g.Min(s => s.MemoryFreeMB), GameMemoryMB = g.Max(s => s.GameMemoryMB), TopMemoryMB = most.TopMemoryMB, MemoryProgram = most.TopMemoryProgram,
                     Program = cause == "background" ? g.Where(s => s.TopProgram != null).GroupBy(s => s.TopProgram).OrderByDescending(x => x.Sum(s => s.TopCpu ?? 0)).Select(x => x.Key).FirstOrDefault() : null
                 });
             }
@@ -209,18 +213,21 @@ namespace FrameDropChecker
                 case "driver": return "장치 드라이버가 CPU를 붙잡음";
                 case "video-memory": return "그래픽 메모리가 가득 참";
                 case "gpu": return "그래픽카드 성능 한계";
-                case "cpu": return "CPU·메모리 쪽 한계";
+                case "cpu": return "CPU 처리 속도 한계 (메모리 용량 부족은 아님)";
                 case "mixed": return "CPU와 그래픽카드가 함께 바쁨";
                 default: return "원인을 가르지 못함";
             }
         }
 
-        static string Remedy(string id, IReadOnlyList<Finding> facts, bool antivirus)
+        static string Remedy(string id, IReadOnlyList<Finding> facts, bool antivirus, double? lowestMemoryMB)
         {
             switch (id)
             {
                 case "cpu-throttle": return "CPU 쿨러와 서멀구리스, BIOS 전력 제한을 확인하고 전원 설정을 고성능으로 바꾸세요.";
-                case "memory": return "게임 중 브라우저 등 다른 프로그램을 끄세요. 반복되면 메모리를 32GB로 늘리세요.";
+                case "memory":
+                    // 남은 메모리는 넉넉한데 걸렸다면 용량이 아니라 가상 메모리를 합친 한도가 찬 것이다.
+                    if (lowestMemoryMB >= 2000) return "시스템 고급 설정 > 성능 > 가상 메모리에서 자동 관리를 켜고 PC를 다시 시작하세요.";
+                    return "게임 중 브라우저 등 다른 프로그램을 끄세요. " + (facts.Any(x => x.Id == "memory-size" && x.Level == Level.Good) ? "메모리 용량은 넉넉한 PC이니 위에 나온 프로그램부터 확인하세요." : "배그 혼자 대부분을 쓰고 있거나 반복되면 메모리를 32GB로 늘리세요.");
                 case "disk": return facts.Any(x => x.Id == "disk" && x.Level == Level.Good) ? "게임 중에는 다운로드와 파일 복사를 멈추고, SSD 빈 공간과 상태를 확인하세요." : "배그를 SSD로 옮기고, 게임 중에는 다운로드와 파일 복사를 멈추세요.";
                 case "background": return antivirus ? "MsMpEng는 Windows 보안의 바이러스 검사입니다. 끄지 말고, 검사가 끝난 뒤 게임하세요." : "그 프로그램을 끄고 다시 비교하세요. 이름을 모르는 프로그램이면 먼저 무엇인지 확인하세요.";
                 case "driver": return "랜카드, 사운드, 메인보드 칩셋 드라이버를 최신으로 바꾸고 쓰지 않는 USB 장치를 빼세요.";
@@ -232,7 +239,7 @@ namespace FrameDropChecker
                         ? "그래픽카드를 바꿔도 거의 좋아지지 않습니다. 이것부터 고치세요: " + string.Join(" ", suspects.Select(x => x.Todo))
                         : "그래픽카드를 바꿔도 거의 좋아지지 않습니다. 배그 그림자·효과·가시 거리를 매우 낮음으로 바꾸고, 최대 프레임을 모니터 주사율로 제한하세요.";
                 case "mixed": return "배그 그래픽 옵션을 모두 매우 낮음으로 바꾸고 다시 점검해 비교하세요.";
-                default: return "그래픽 드라이버를 최신으로 바꾸고 다시 점검하세요.";
+                default: return "그래픽카드 사용률이 기록되지 않아 원인을 가르지 못했습니다. PC를 다시 시작한 뒤 한 번 더 점검하세요.";
             }
         }
 
@@ -256,7 +263,14 @@ namespace FrameDropChecker
                 var events = s.Events.Where(e => e.Cause == cause).ToList();
                 string names = string.Join(", ", events.Where(e => e.Program != null).Select(e => e.Program).Distinct().Take(3));
                 string evidence = $"프레임이 급락한 {s.Events.Count}번 중 {count}번, 모두 {seconds}초가 여기에 해당합니다. 평소 {s.NormalFps:0} 프레임에서 최저 {events.Min(e => e.LowestFps):0}까지 떨어졌습니다." + (names == "" ? "" : $" 가장 바빴던 프로그램: {names}");
-                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "급락의 주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, names.Contains("MsMpEng"))));
+                double? lowest = events.Min(e => e.LowestMemoryMB);
+                if (cause == "memory")
+                {
+                    var most = events.OrderByDescending(e => e.TopMemoryMB ?? 0).First();
+                    if (lowest != null) evidence += $" 그때 남은 메모리는 최저 {lowest:0}MB였습니다.";
+                    if (most.MemoryProgram != null) evidence += $" 메모리 사용: 배그 {most.GameMemoryMB / 1024:0.0}GB, 다른 프로그램 중 최대는 {most.MemoryProgram} {most.TopMemoryMB / 1024:0.0}GB.";
+                }
+                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "급락의 주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, names.Contains("MsMpEng"), lowest)));
             }
             return r;
         }

@@ -88,16 +88,24 @@ namespace FrameDropChecker
             s.CpuPerformance = row.First("performance"); s.CpuLimit = row.First("limit");
             s.DriverTime = row.First("dpc") + row.First("interrupt");
 
+            bool Own(string name) => name.StartsWith(gameName, StringComparison.OrdinalIgnoreCase);
             var programs = row.All("process").Select(x => new { Name = Regex.Replace(x.Key, @"#\d+$", ""), Cpu = x.Value / facts.LogicalCores }).Where(x => x.Name != "_Total" && x.Name != "Idle").GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Select(g => new { Name = g.Key, Cpu = g.Sum(x => x.Cpu) }).ToList();
             if (programs.Count > 0 && s.CpuTotal != null)
             {
-                bool Own(string name) => name.StartsWith(gameName, StringComparison.OrdinalIgnoreCase);
                 s.GameCpu = Math.Min(programs.Where(x => Own(x.Name)).Sum(x => x.Cpu), s.CpuTotal.Value);
                 // 프로세스별 값은 번호가 바뀌는 순간 튈 수 있으므로, 합계는 전체 사용률에서 게임을 뺀 값을 쓴다.
                 // 드라이버 처리 시간은 프로그램이 쓴 것이 아니므로 따로 본다.
                 s.OtherCpu = Math.Max(0, s.CpuTotal.Value - s.GameCpu.Value - (s.DriverTime ?? 0));
                 var top = programs.Where(x => !Own(x.Name)).OrderByDescending(x => x.Cpu).FirstOrDefault();
                 if (top != null && top.Cpu <= s.OtherCpu * 1.2 + 1) { s.TopProgram = top.Name; s.TopCpu = top.Cpu; }
+            }
+
+            var memory = row.All("memory").Select(x => new { Name = Regex.Replace(x.Key, @"#\d+$", ""), MB = x.Value / 1048576 }).Where(x => x.Name != "_Total").GroupBy(x => x.Name, StringComparer.OrdinalIgnoreCase).Select(g => new { Name = g.Key, MB = g.Sum(x => x.MB) }).ToList();
+            if (memory.Count > 0)
+            {
+                s.GameMemoryMB = memory.Where(x => Own(x.Name)).Sum(x => x.MB);
+                var most = memory.Where(x => !Own(x.Name)).OrderByDescending(x => x.MB).FirstOrDefault();
+                if (most != null) { s.TopMemoryProgram = most.Name; s.TopMemoryMB = most.MB; }
             }
 
             // 엔진마다 모든 프로세스의 사용률을 더한 뒤 가장 바쁜 3D 엔진을 쓴다.
@@ -120,7 +128,7 @@ namespace FrameDropChecker
                 ("시각", s => s.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)), ("배그", s => s.Game ? 1 : 0), ("앞에 있음", s => s.Foreground ? 1 : 0),
                 ("프레임", s => s.Fps), ("가장 긴 프레임(ms)", s => s.WorstMs), ("CPU(%)", s => s.CpuTotal), ("가장 바쁜 코어(%)", s => s.CoreMax), ("CPU 속도(%)", s => s.CpuPerformance), ("CPU 속도 제한(%)", s => s.CpuLimit),
                 ("배그 CPU(%)", s => s.GameCpu), ("다른 프로그램 CPU(%)", s => s.OtherCpu), ("가장 바쁜 프로그램", s => s.TopProgram), ("그 프로그램 CPU(%)", s => s.TopCpu), ("드라이버(%)", s => s.DriverTime),
-                ("그래픽카드(%)", s => s.Gpu), ("그래픽 메모리(MB)", s => s.VideoMemoryMB), ("남은 메모리(MB)", s => s.MemoryFreeMB), ("커밋(%)", s => s.CommitPercent), ("페이지 입력", s => s.PagesIn), ("읽기 시간(ms)", s => s.DiskReadMs), ("읽기(MB/s)", s => s.DiskReadMBs)
+                ("그래픽카드(%)", s => s.Gpu), ("그래픽 메모리(MB)", s => s.VideoMemoryMB), ("남은 메모리(MB)", s => s.MemoryFreeMB), ("배그 메모리(MB)", s => s.GameMemoryMB), ("메모리를 많이 쓴 프로그램", s => s.TopMemoryProgram), ("그 프로그램 메모리(MB)", s => s.TopMemoryMB), ("커밋(%)", s => s.CommitPercent), ("페이지 입력", s => s.PagesIn), ("읽기 시간(ms)", s => s.DiskReadMs), ("읽기(MB/s)", s => s.DiskReadMBs)
             };
             string Cell(object v) => v is double d ? Math.Round(d, 2).ToString(CultureInfo.InvariantCulture) : Convert.ToString(v, CultureInfo.InvariantCulture).Replace(',', ' ').Replace('"', ' ');
             using (var writer = new StreamWriter(path, false, new UTF8Encoding(true)))

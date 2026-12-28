@@ -38,6 +38,8 @@ Name: "{autodesktop}\프레임 점검기"; Filename: "{app}\FrameDropChecker.exe
 
 [Run]
 Filename: "{app}\FrameDropChecker.exe"; Description: "프레임 점검기 실행"; Flags: nowait postinstall skipifsilent runascurrentuser
+; 자동 업데이트로 설치했으면 새 버전을 다시 연다.
+Filename: "{app}\FrameDropChecker.exe"; Flags: nowait runascurrentuser; Check: IsUpdate
 
 [Code]
 // 배그나 배그의 보안 프로그램이 켜져 있는 동안에는 설치도 제거도 하지 않는다.
@@ -63,6 +65,11 @@ begin
     SuppressibleMsgBox('배그가 켜져 있습니다.' + #13#10 + '배그를 완전히 끈 뒤 다시 실행해 주세요.', mbInformation, MB_OK, IDOK);
 end;
 
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATED|0}') = '1';
+end;
+
 function InitializeSetup(): Boolean;
 begin
   Result := GameIsClosed();
@@ -75,6 +82,7 @@ end;
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\recording"
+Type: filesandordirs; Name: "{app}\update"
 
 [UninstallRun]
 ; 켜 둔 Windows 기록이 있으면 멈추고 임시 파일을 지운다.

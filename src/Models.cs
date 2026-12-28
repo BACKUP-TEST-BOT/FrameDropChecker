@@ -18,7 +18,7 @@ namespace FrameDropChecker
     }
 
     public sealed class MemoryStick { public double GB; public int Speed; public int Type; public int? Rated; }
-    public sealed class Gpu { public string Name; public DateTime? DriverDate; public int Hz; }
+    public sealed class Gpu { public string Name; public DateTime? DriverDate, DriverInstalled; public string Vendor; public int Hz; }
 
     public sealed class RegistryState
     {
@@ -49,7 +49,22 @@ namespace FrameDropChecker
         public bool? CoreIsolation;
         public RegistryState GameDvr = new RegistryState(), BackgroundCapture = new RegistryState(), GameMode = new RegistryState(), GpuPreference = new RegistryState();
         public int? HardwareErrors, CpuLimitEvents, GpuErrors, DiskErrors;
+        /// <summary>지금 그래픽 드라이버를 설치하기 전에 남은 오류. 이미 지난 일이므로 GpuErrors에 넣지 않는다.</summary>
+        public int OldGpuErrors;
+        public DateTime? LastGpuError, GpuDriverInstalled;
+        public string GpuErrorSource;
         public List<string> Programs = new List<string>();
+        public void SetGpuErrors(IReadOnlyList<(string Source, string Vendor, DateTime Time)> errors)
+        {
+            DateTime? Installed(string vendor) => Gpus.Where(g => vendor != null && g.Vendor == vendor).Max(g => g.DriverInstalled);
+            // 설치 과정에서 드라이버가 다시 시작되며 남는 기록까지 설치 전으로 본다.
+            var current = errors.Where(e => !(e.Time <= Installed(e.Vendor)?.AddMinutes(10))).ToList();
+            GpuErrors = current.Count; OldGpuErrors = errors.Count - current.Count;
+            if (current.Count == 0) return;
+            var last = current.OrderBy(e => e.Time).Last();
+            LastGpuError = last.Time; GpuDriverInstalled = Installed(last.Vendor);
+            GpuErrorSource = current.GroupBy(e => e.Source).OrderByDescending(g => g.Count()).First().Key;
+        }
         /// <summary>메모리 속도. 일부 메인보드는 절반 값(MHz)으로 보고하므로 정격과 견주어 바로잡는다.</summary>
         public int MemorySpeed
         {
@@ -77,6 +92,8 @@ namespace FrameDropChecker
         public double? CpuTotal, CoreMax, CpuPerformance, CpuLimit, GameCpu, OtherCpu, TopCpu, DriverTime;
         public string TopProgram;
         public double? Gpu, VideoMemoryMB;
+        public string TopMemoryProgram;
+        public double? GameMemoryMB, TopMemoryMB;
         public double? MemoryFreeMB, CommitPercent, PagesIn, DiskReadMs, DiskReadMBs;
     }
 }

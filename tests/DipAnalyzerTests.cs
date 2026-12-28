@@ -159,6 +159,19 @@ namespace FrameDropChecker.Tests
         [Fact] public void 값이_모두_비어도_멈추지_않는다()
         { var all = Enumerable.Range(0, 200).Select(i => new Sample { Time = Start.AddSeconds(i), Game = true, Foreground = true, Fps = i > 100 && i < 110 ? 40 + i % 5 : 200 }).ToList(); Assert.Equal("unknown", Run(all).MainCause); }
 
+        static Finding Memory(Action<Sample> change, params Finding[] facts) { var all = Match(300); Dip(all, 100, 15, change); return DipAnalyzer.Describe(Run(all), facts)[0]; }
+
+        [Fact] public void 메모리가_모자라면_남은_양과_많이_쓴_프로그램을_알린다()
+        {
+            var x = Memory(s => { s.MemoryFreeMB = 400; s.GameMemoryMB = 9216; s.TopMemoryProgram = "chrome"; s.TopMemoryMB = 5120; });
+            Assert.Contains("400MB", x.Evidence); Assert.Contains("배그 9.0GB", x.Evidence); Assert.Contains("chrome 5.0GB", x.Evidence); Assert.Contains("32GB", x.Todo);
+        }
+
+        [Fact] public void 메모리가_넉넉한_PC에는_늘리라고_하지_않는다() => Assert.DoesNotContain("늘리", Memory(s => s.MemoryFreeMB = 400, new Finding(Level.Good, "memory-size", "", "")).Todo);
+        [Fact] public void 가상_메모리_한도에_걸리면_그_설정을_알려_준다() => Assert.Contains("가상 메모리", Memory(s => s.CommitPercent = 97).Todo);
+        [Fact] public void CPU_한계를_메모리_부족으로_오해하지_않게_쓴다() => Assert.Contains("메모리 용량 부족은 아님", DipAnalyzer.CauseName("cpu"));
+        [Fact] public void 원인을_모르면_드라이버_재설치를_권하지_않는다() => Assert.DoesNotContain("드라이버", Memory(s => s.Gpu = null).Todo);
+
         [Fact] public void CPU_한계이면_메모리_속도_해결책을_앞세운다()
         {
             var all = Match(300); Dip(all, 100, 15, s => s.Gpu = 45);
