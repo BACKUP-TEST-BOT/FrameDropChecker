@@ -17,7 +17,7 @@ namespace FrameDropChecker
         public const string CaptureKey = @"Software\Microsoft\Windows\CurrentVersion\GameDVR";
         public const string GameBarKey = @"Software\Microsoft\GameBar";
         public const string GpuKey = @"Software\Microsoft\DirectX\UserGpuPreferences";
-        static readonly string[] GameProcesses = { "TslGame", "TslGame_BE", "TslGame_UC", "ExecPubg", "BEService", "BEService_x64", "BEService_pubg" };
+        internal static readonly string[] GameProcesses = { "TslGame", "TslGame_BE", "TslGame_UC", "ExecPubg", "BEService", "BEService_x64", "BEService_pubg" };
 
         // 프로세스 목록의 이름만 본다. 게임 프로세스를 열지 않는다.
         public static bool IsGameRunning() => ProcessNames().Any(n => GameProcesses.Contains(n, StringComparer.OrdinalIgnoreCase));

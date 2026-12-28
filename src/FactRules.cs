@@ -125,7 +125,7 @@ namespace FrameDropChecker
                 var found = f.Programs.Where(p => programs.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
                 if (found.Count == 0) continue;
                 any = true;
-                Add(Level.Info, "programs", name + "이 켜져 있습니다", string.Join(", ", found), "끄고 비교해 보세요.");
+                Add(Level.Info, "programs", name + "이 켜져 있습니다", string.Join(", ", found), "직접 켠 것만 끄고 비교해 보세요.");
             }
             if (!any) Add(Level.Good, "programs", "함께 켜진 프로그램", "문제 될 프로그램이 없습니다.");
 

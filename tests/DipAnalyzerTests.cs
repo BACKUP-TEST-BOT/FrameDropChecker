@@ -141,6 +141,18 @@ namespace FrameDropChecker.Tests
         [Fact] public void 백신이_원인이면_끄라고_하지_않는다()
         { var all = Match(300); Dip(all, 100, 15, s => { s.OtherCpu = 40; s.TopProgram = "MsMpEng"; s.TopCpu = 35; }); Assert.Contains("끄지 말고", DipAnalyzer.Describe(Run(all), new Finding[0])[0].Todo); }
 
+        static string Background(params string[] programs)
+        {
+            var all = Match(300 + programs.Length * 60);
+            for (int i = 0; i < programs.Length; i++) { string p = programs[i]; Dip(all, 100 + i * 60, 15, s => { s.OtherCpu = 40; s.TopProgram = p; s.TopCpu = 35; }); }
+            return DipAnalyzer.Describe(Run(all), new Finding[0]).Single(f => f.Id == "cause-background").Todo;
+        }
+
+        [Theory, InlineData("BEService"), InlineData("BEService_pubg"), InlineData("beservice_enlisted"), InlineData("EasyAntiCheat_EOS"), InlineData("zksvc"), InlineData("vgc")]
+        public void 게임_보안_프로그램은_끄라고_하지_않는다(string program) => Assert.Contains("끄거나 지우지 마세요", Background(program));
+        [Fact] public void 여러_프로그램에_섞여_있어도_게임_보안_프로그램을_지킨다() => Assert.Contains("끄거나 지우지 마세요", Background("chrome", "Discord", "OneDrive", "BEService"));
+        [Fact] public void 모르는_프로그램은_끄지_말라고_한다() => Assert.Contains("모르는 프로그램이면 끄지 마세요", Background("System"));
+
         [Fact] public void 순간_멈춤도_잡는다()
         { var all = Match(300); all[150].WorstMs = 350; all[150].Fps = 200; var e = Assert.Single(Run(all).Events); Assert.Equal(350, e.WorstMs); Assert.Equal(1, e.Seconds); }
 

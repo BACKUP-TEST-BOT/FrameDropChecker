@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace FrameDropChecker
 {
@@ -223,7 +224,10 @@ namespace FrameDropChecker
             }
         }
 
-        static string Remedy(string id, IReadOnlyList<Finding> facts, bool antivirus, double? lowestMemoryMB)
+        // 끄거나 지우면 게임에서 튕기거나 제재받을 수 있는 게임 보안 프로그램. 여기 없는 것도 있으므로, 모르는 프로그램은 끄라고 하지 않는다.
+        static readonly Regex GameSecurity = new Regex(@"^(BEService|EasyAntiCheat|EAAntiCheat|GameMon|xhunter|(zksvc|vgc|vgtray)$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static string Remedy(string id, IReadOnlyList<Finding> facts, IReadOnlyList<string> programs, double? lowestMemoryMB)
         {
             switch (id)
             {
@@ -233,9 +237,12 @@ namespace FrameDropChecker
                 case "memory":
                     // 남은 메모리는 넉넉한데 걸렸다면 용량이 아니라 가상 메모리를 합친 한도가 찬 것이다.
                     if (lowestMemoryMB >= 2000) return "시스템 고급 설정 > 성능 > 가상 메모리에서 자동 관리를 켜세요.";
-                    return "게임 중 다른 프로그램을 끄세요." + (facts.Any(x => x.Id == "memory-size" && x.Level == Level.Good) ? "" : " 반복되면 메모리를 32GB로 늘리세요.");
+                    return "브라우저처럼 직접 켠 프로그램만 끄세요." + (facts.Any(x => x.Id == "memory-size" && x.Level == Level.Good) ? "" : " 반복되면 메모리를 32GB로 늘리세요.");
                 case "disk": return facts.Any(x => x.Id == "disk" && x.Level == Level.Good) ? "게임 중 다운로드를 멈추고 SSD 빈 공간을 확인하세요." : "배그를 SSD로 옮기고 게임 중 다운로드를 멈추세요.";
-                case "background": return antivirus ? "Windows 바이러스 검사(MsMpEng)입니다. 끄지 말고 끝난 뒤 게임하세요." : "그 프로그램을 끄세요.";
+                case "background":
+                    if (programs.Any(p => GameSecurity.IsMatch(p))) return "게임 보안 프로그램은 끄거나 지우지 마세요. PC를 다시 시작하고, 계속되면 배그 고객지원에 문의하세요.";
+                    if (programs.Contains("MsMpEng", StringComparer.OrdinalIgnoreCase)) return "Windows 바이러스 검사(MsMpEng)입니다. 끄지 말고 끝난 뒤 게임하세요.";
+                    return "직접 켠 프로그램이면 끄세요. 모르는 프로그램이면 끄지 마세요.";
                 case "driver": return "랜카드, 사운드, 칩셋 드라이버를 업데이트하세요.";
                 case "video-memory": return "배그 텍스처를 한 단계 낮추세요.";
                 case "gpu": return "배그 렌더링 스케일, 안티앨리어싱, 그림자를 낮추세요.";
@@ -297,7 +304,8 @@ namespace FrameDropChecker
             {
                 var (cause, count, seconds) = s.Causes[i];
                 var events = s.Events.Where(e => e.Cause == cause).ToList();
-                string names = string.Join(", ", events.Where(e => e.Program != null).Select(e => e.Program).Distinct().Take(3));
+                var programs = events.Where(e => e.Program != null).Select(e => e.Program).Distinct().ToList();
+                string names = string.Join(", ", programs.Take(3));
                 string evidence = $"급락 {s.Events.Count}번 중 {count}번, {seconds}초. {s.NormalFps:0} → {events.Min(e => e.LowestFps):0} 프레임." + (names == "" ? "" : $" 프로그램: {names}");
                 double? lowest = events.Min(e => e.LowestMemoryMB);
                 if (cause == "memory")
@@ -306,7 +314,7 @@ namespace FrameDropChecker
                     if (lowest != null) evidence += $" 남은 메모리 {lowest:0}MB.";
                     if (most.MemoryProgram != null) evidence += $" 배그 {most.GameMemoryMB / 1024:0.0}GB, {most.MemoryProgram} {most.TopMemoryMB / 1024:0.0}GB 사용.";
                 }
-                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, names.Contains("MsMpEng"), lowest)));
+                r.Add(new Finding(i == 0 ? Level.Critical : Level.Warning, "cause-" + cause, (i == 0 ? "주된 원인 추정: " : "") + CauseName(cause), evidence, Remedy(cause, facts, programs, lowest)));
             }
             return r;
         }

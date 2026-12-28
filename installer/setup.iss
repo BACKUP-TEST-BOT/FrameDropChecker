@@ -42,7 +42,7 @@ Filename: "{app}\FrameDropChecker.exe"; Description: "프레임 점검기 실행
 Filename: "{app}\FrameDropChecker.exe"; Flags: nowait runascurrentuser; Check: IsUpdate
 
 [Code]
-// 배그나 배그의 보안 프로그램이 켜져 있는 동안에는 설치도 제거도 하지 않는다.
+// 배그나 배그의 보안 프로그램이 켜져 있는 동안에는 설치도 제거도 하지 않는다. 다른 게임의 BEService_이름.exe는 보지 않는다.
 function GameIsRunning(): Boolean;
 var
   Locator, Service, Found: Variant;
@@ -51,7 +51,7 @@ begin
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Service := Locator.ConnectServer('.', 'root\cimv2');
-    Found := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name LIKE "TslGame%" OR Name LIKE "BEService%" OR Name = "ExecPubg.exe"');
+    Found := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name LIKE "TslGame%" OR Name = "BEService.exe" OR Name = "BEService_x64.exe" OR Name = "BEService_pubg.exe" OR Name = "ExecPubg.exe"');
     Result := Found.Count > 0;
   except
     Log('실행 중인 프로그램을 확인하지 못했습니다: ' + GetExceptionMessage);
