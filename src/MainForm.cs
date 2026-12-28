@@ -95,7 +95,7 @@ namespace FrameDropChecker
             MessageBox.Show(this, WordWrap.Fit(text, SystemFonts.MessageBoxFont, 340 * DeviceDpi / 96), caption, buttons, icon, first);
 
         bool ConfirmBasic() => Ask(
-            "KRAFTON이 승인한 방식이 아니라 계정이 정지될 수 있습니다.\n\n배그 중 NVIDIA 공식 도구(nvidia-smi)가 켜져 있습니다.\n걱정되면 안전 모드를 쓰세요.\n\n시작할까요?",
+            "KRAFTON이 승인하지 않은 프로그램입니다.\n경고 없이 계정이 정지될 수 있습니다.\n\n배그 중 NVIDIA 도구(nvidia-smi)가 켜져 있습니다.\n걱정되면 쓰지 마세요.\n\n시작할까요?",
             "기본 모드", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
 
         void TestMemory()
@@ -123,7 +123,7 @@ namespace FrameDropChecker
             details.Put("프레임, CPU, 메모리, 저장장치를 기록합니다.\n\n");
             details.Put("기본 모드\n", FontStyle.Bold);
             details.Put(SensorLog.Supported ? "그래픽카드 온도와 전력도 기록합니다.\n\n" : "NVIDIA 그래픽카드에서만 됩니다.\n\n");
-            details.Put("배그 중에는 이 프로그램이 꺼집니다.\nKRAFTON 승인 프로그램이 아니라 정지 위험이 0은 아닙니다.");
+            details.Put("배그 중에는 이 프로그램은 꺼지고 기록만 계속됩니다.\n두 모드 모두 KRAFTON 승인을 받지 않아 정지 위험이 있습니다.");
             Show(Step.Ready, "프레임이 왜 떨어지는지 찾아 드립니다", "배그를 켜기 전에 눌러 주세요.", "안전 모드로 점검");
         }
 
@@ -172,6 +172,8 @@ namespace FrameDropChecker
                 bool retry = error != null && recorder.KeepForRetry();
                 if (error != null) session.Problem = error;
                 if (retry) session.Todo = "프로그램을 닫았다가 다시 여세요.";
+                var limit = DipAnalyzer.FrameLimit(session, facts.RefreshRate);
+                if (limit != null) found.Add(limit);
                 all = ReportWriter.Sort(DipAnalyzer.Describe(session, found).Concat(DipAnalyzer.DescribeHardware(samples)).Concat(found));
                 report = Save(ReportWriter.Build(facts, all, samples, session), samples);
                 if (!retry) recorder.Discard();     // 정리에 실패해도 결과는 보여 준다.
@@ -232,7 +234,8 @@ namespace FrameDropChecker
                     Directory.CreateDirectory(folder);
                     string path = Path.Combine(folder, name + ".html");
                     File.WriteAllText(path, html, new UTF8Encoding(true));
-                    if (samples.Any(s => s.Game)) SampleBuilder.WriteCsv(Path.Combine(folder, name + ".csv"), samples);
+                    // 초 단위 기록은 온도를 함께 남긴 기본 모드에서만 저장한다. 안전 모드는 결과 문서만 남긴다.
+                    if (samples.Any(s => s.Game && s.GpuTemp != null)) SampleBuilder.WriteCsv(Path.Combine(folder, name + ".csv"), samples);
                     return path;
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }

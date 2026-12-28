@@ -28,6 +28,16 @@ namespace FrameDropChecker.Tests
             Assert.Equal(Level.Good, DipAnalyzer.Describe(r, new Finding[0]).Single().Level);
         }
 
+        [Theory, InlineData(144, true), InlineData(280, false), InlineData(0, false)]
+        public void 기록한_프레임이_모니터보다_높을_때만_제한을_권한다(int hz, bool expected)
+        {
+            var f = DipAnalyzer.FrameLimit(Run(Match(300)), hz);
+            Assert.Equal(expected, f != null);
+            if (expected) { Assert.Equal(Level.Info, f.Level); Assert.Contains("144", f.Todo); }
+        }
+
+        [Fact] public void 경기_기록이_없으면_프레임_제한을_말하지_않는다() => Assert.Null(DipAnalyzer.FrameLimit(new SessionResult(), 144));
+
         [Fact] public void 그래픽카드가_놀면서_떨어지면_CPU_쪽이다()
         {
             var all = Match(300); Dip(all, 100, 20, s => s.Gpu = 45);

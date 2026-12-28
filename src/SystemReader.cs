@@ -72,7 +72,6 @@ namespace FrameDropChecker
             Try(() => { f.PowerPlan = PowerPlan.GetActive(); f.HighPerformanceExists = PowerPlan.Exists(PowerPlan.HighPerformance); });
             Try(() => f.GamePath = FindGame(user));
             if (f.GameDrive != null) { Try(() => ReadDisk(f)); }
-            Try(() => f.GameSettings = ReadGameSettings(Path.Combine(user.LocalAppData, @"TslGame\Saved\Config\WindowsNoEditor\GameUserSettings.ini")));
             f.GameDvr = Get(user.Root, DvrKey, "GameDVR_Enabled");
             f.BackgroundCapture = Get(user.Root, CaptureKey, "HistoricalCaptureEnabled");
             f.GameMode = Get(user.Root, GameBarKey, "AutoGameModeEnabled");
@@ -162,18 +161,6 @@ namespace FrameDropChecker
             double media = Number(disk, "MediaType");
             f.DiskType = media == 3 ? "HDD" : media == 4 ? "SSD" : null;
             f.DiskHealthy = Number(disk, "HealthStatus") == 0;
-        }
-
-        public static Dictionary<string, string> ReadGameSettings(string file)
-        {
-            if (!File.Exists(file)) return null;
-            var map = new Dictionary<string, string>();
-            foreach (string line in File.ReadAllLines(file))
-            {
-                var m = Regex.Match(line, @"^(InGameFrameRateLimitType|InGameCustomFrameRateLimit|ResolutionSizeX|ResolutionSizeY|sg\.\w+)=(.*)$");
-                if (m.Success) map[m.Groups[1].Value] = m.Groups[2].Value.Trim();
-            }
-            return map;
         }
 
         // Windows 메모리 진단은 다시 시작한 뒤 결과를 1101·1201(정상), 1102·1202(오류)로 남긴다.

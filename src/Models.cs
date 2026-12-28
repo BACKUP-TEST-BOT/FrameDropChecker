@@ -42,7 +42,6 @@ namespace FrameDropChecker
         public string DiskType;          // SSD, HDD, null
         public bool? DiskHealthy;
         public double? DiskFreeGB, DiskFreePercent;
-        public Dictionary<string, string> GameSettings;
         public Guid? PowerPlan;
         public bool HighPerformanceExists;
         public bool HasBattery;

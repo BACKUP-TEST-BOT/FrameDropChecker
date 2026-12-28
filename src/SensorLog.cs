@@ -6,6 +6,8 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 
 namespace FrameDropChecker
@@ -23,11 +25,12 @@ namespace FrameDropChecker
     /// <summary>
     /// 기본 모드의 그래픽카드 온도와 전력 기록. NVIDIA 드라이버에 들어 있는 공식 도구(nvidia-smi)를
     /// Windows 작업 스케줄러가 실행하므로, 배그를 하는 동안 이 프로그램은 꺼져 있다.
-    /// shortcut: 도구가 약 1분치를 모아서 쓰므로 멈추기 직전 1분은 남지 않는다. 그 구간이 필요해지면 도구를 정상 종료시키는 방법을 찾는다.
+    /// shortcut: 도구가 60줄쯤 모아서 쓰므로 멈추기 직전 1~2분은 남지 않는다. 그 구간이 필요해지면 도구를 정상 종료시키는 방법을 찾는다.
     /// </summary>
     public static class SensorLog
     {
-        const string TaskName = "FrameDropChecker";
+        // 온도 읽기에는 관리자 권한이 필요 없으므로, Windows 서비스 계정 중 권한이 가장 낮은 LOCAL SERVICE로 실행한다.
+        const string TaskName = "FrameDropChecker", Account = "S-1-5-19";
         const int CreateOrUpdate = 6, ServiceAccount = 5, Running = 4;
         const string Query = "-i 0 --query-gpu=timestamp,temperature.gpu,power.draw,power.limit,clocks.gr,clocks_throttle_reasons.active --format=csv,noheader,nounits";
         // 다른 폴더의 같은 이름 파일을 실행하지 않도록 드라이버가 설치한 위치만 쓴다.
@@ -37,15 +40,41 @@ namespace FrameDropChecker
 
         public static void Start(string file)
         {
-            if (!CanRead()) throw new InvalidOperationException("그래픽카드 온도를 읽지 못했습니다.\n그래픽 드라이버를 다시 설치하거나 안전 모드를 쓰세요.");
+            // 이 계정은 기록 폴더에 쓸 수 없으므로, 빈 파일을 먼저 만들고 그 파일에만 쓰기를 허용한다.
+            File.WriteAllText(file, "");
+            var access = File.GetAccessControl(file);
+            access.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(Account), FileSystemRights.Read | FileSystemRights.Write, AccessControlType.Allow));
+            File.SetAccessControl(file, access);
+
+            // 같은 계정으로 한 번 읽어 보고 맡긴다. 게임이 끝난 뒤에야 빈 기록을 알게 되는 일을 막는다.
+            dynamic once = Run(file, "");
+            // 작업 상태는 대기 중이거나 지난 결과일 수 있으므로, 실제로 적힌 온도를 보고 판단한다.
+            bool read = false;
+            for (int i = 0; i < 150 && (!read || once.State == Running); i++) { Thread.Sleep(100); read = Read(file).Any(r => r.Temperature != null); }
+            if (!read || once.State == Running) throw new InvalidOperationException("그래픽카드 온도를 읽지 못했습니다.\n그래픽 드라이버를 다시 설치하거나 안전 모드를 쓰세요.");
+
+            dynamic task = Run(file, " -l 1");
+            for (int i = 0; i < 150 && task.State != Running; i++) Thread.Sleep(100);
+            Thread.Sleep(1000);     // 바로 꺼지는지 본다.
+            if (task.State != Running) throw new InvalidOperationException("온도 기록을 시작하지 못했습니다.\n안전 모드를 쓰세요.");
+        }
+
+        static dynamic Run(string file, string repeat)
+        {
             string E(string text) => SecurityElement.Escape(text);
             string xml = "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>프레임 점검기 기본 모드: 그래픽카드 온도와 전력 기록</Description></RegistrationInfo>"
-                + "<Principals><Principal id=\"a\"><UserId>S-1-5-18</UserId></Principal></Principals>"
+                + $"<Principals><Principal id=\"a\"><UserId>{Account}</UserId></Principal></Principals>"
                 + $"<Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT{WindowsRecorder.MaximumHours}H</ExecutionTimeLimit></Settings>"
-                + $"<Actions Context=\"a\"><Exec><Command>{E(Tool)}</Command><Arguments>{E($"{Query} -l 1 -f \"{file}\"")}</Arguments></Exec></Actions></Task>";
-            Folder().RegisterTask(TaskName, xml, CreateOrUpdate, "SYSTEM", null, ServiceAccount).Run(null);
-            for (int i = 0; i < 50 && !File.Exists(file); i++) Thread.Sleep(100);
-            if (!File.Exists(file)) throw new InvalidOperationException("온도 기록을 시작하지 못했습니다.\n안전 모드를 쓰세요.");
+                + $"<Actions Context=\"a\"><Exec><Command>{E(Tool)}</Command><Arguments>{E($"{Query}{repeat} -f \"{file}\"")}</Arguments></Exec></Actions></Task>";
+            // 작업 스케줄러가 멀쩡한 요청을 드물게 거절하므로 두 번까지 다시 해 본다.
+            for (int left = 2; ; left--)
+                try
+                {
+                    dynamic task = Folder().RegisterTask(TaskName, xml, CreateOrUpdate, null, null, ServiceAccount);
+                    task.Run(null);
+                    return task;
+                }
+                catch (Exception e) when (left > 0 && (e is ArgumentException || e is COMException)) { Trace.WriteLine(e); Thread.Sleep(300); }
         }
 
         public static void Stop()
@@ -58,7 +87,7 @@ namespace FrameDropChecker
                 for (int i = 0; i < 50 && task.State == Running; i++) Thread.Sleep(100);
                 folder.DeleteTask(TaskName, 0);
             }
-            catch (Exception e) when (e is COMException || e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }     // 온도 없이도 나머지 결과는 만든다.
+            catch (Exception e) when (e is COMException || e is ArgumentException || e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }     // 온도 없이도 나머지 결과는 만든다.
         }
 
         static dynamic Folder()
@@ -66,19 +95,6 @@ namespace FrameDropChecker
             dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true));
             service.Connect();
             return service.GetFolder("\\");
-        }
-
-        // 기록을 맡기기 전에 한 번 읽어, 게임이 끝난 뒤에야 빈 기록을 알게 되는 일을 막는다.
-        static bool CanRead()
-        {
-            if (!Supported) return false;
-            using (var p = Process.Start(new ProcessStartInfo(Tool, Query) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
-            {
-                var line = p.StandardOutput.ReadLineAsync();
-                if (line.Wait(10000)) return Parse(line.Result)?.Temperature != null;
-                try { p.Kill(); } catch (InvalidOperationException) { }
-                return false;
-            }
         }
 
         internal static bool IsHot(ulong reasons) => (reasons & 0x60) != 0;

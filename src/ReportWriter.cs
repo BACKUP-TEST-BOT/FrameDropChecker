@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 
 namespace FrameDropChecker
 {
-    /// <summary>친구에게 그대로 보낼 수 있는 HTML 한 장짜리 결과. PC 이름, 사용자 이름, 일련번호는 넣지 않는다.</summary>
+    /// <summary>인터넷 없이 열리는 HTML 한 장짜리 결과. PC 이름, 사용자 이름, 일련번호는 넣지 않는다.</summary>
     public static class ReportWriter
     {
         static readonly (Level Level, string Name, string Icon, string Css)[] Levels =

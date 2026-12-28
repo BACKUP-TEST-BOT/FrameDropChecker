@@ -128,18 +128,6 @@ namespace FrameDropChecker
                 Add(Level.Info, "programs", name + "이 켜져 있습니다", string.Join(", ", found), "직접 켠 것만 끄고 비교해 보세요.");
             }
             if (!any) Add(Level.Good, "programs", "함께 켜진 프로그램", "문제 될 프로그램이 없습니다.");
-
-            if (f.GameSettings == null) Add(Level.Unknown, "settings", "배그 그래픽 설정", "배그 설정 파일을 찾지 못했습니다.");
-            else
-            {
-                string Value(string key) => f.GameSettings.TryGetValue(key, out string v) ? v : "";
-                int hz = f.RefreshRate;
-                double? limit = Value("InGameFrameRateLimitType") == "Customizable" && double.TryParse(Value("InGameCustomFrameRateLimit"), NumberStyles.Float, CultureInfo.InvariantCulture, out double l) ? l : (double?)null;
-                if (hz > 0 && (limit == null || limit > hz * 1.1)) Add(Level.Info, "frame-limit", "프레임 제한을 권합니다", $"모니터 {hz}Hz." + (limit == null ? "" : $" 현재 제한 {limit:0}."), $"배그 설정 > 그래픽에서 최대 프레임을 {hz}에 맞추세요.");
-                var heavy = new[] { ("sg.ShadowQuality", "그림자"), ("sg.EffectsQuality", "효과"), ("sg.FoliageQuality", "나무"), ("sg.PostProcessQuality", "포스트 프로세싱"), ("sg.ViewDistanceQuality", "가시 거리") }
-                    .Where(x => int.TryParse(Value(x.Item1), out int q) && q >= 3).Select(x => x.Item2).ToList();
-                if (heavy.Count > 0) Add(Level.Info, "graphics", "배그 그래픽 옵션이 높습니다", "높음 이상: " + string.Join(", ", heavy), "매우 낮음으로 바꾸세요.");
-            }
             return r;
         }
     }

@@ -286,6 +286,10 @@ namespace FrameDropChecker
             return r;
         }
 
+        // 배그 설정 파일은 읽지 않는다. 기록한 프레임이 모니터보다 높으면 제한이 없거나 높은 것이다.
+        public static Finding FrameLimit(SessionResult s, int hz) => !s.Usable || hz <= 0 || !(s.FastFps > hz * 1.1) ? null
+            : new Finding(Level.Info, "frame-limit", "프레임 제한을 권합니다", $"모니터 {hz}Hz, 최고 {s.FastFps:0} 프레임.", $"배그 설정 > 그래픽에서 최대 프레임을 {hz}에 맞추세요.");
+
         public static List<Finding> Describe(SessionResult s, IReadOnlyList<Finding> facts)
         {
             var r = new List<Finding>();

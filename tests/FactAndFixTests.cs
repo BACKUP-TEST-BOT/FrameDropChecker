@@ -13,8 +13,7 @@ namespace FrameDropChecker.Tests
         {
             CpuName = "AMD Ryzen 7 7800X3D", MemoryGB = 31.8, PageFileMB = 4096, UptimeDays = 1, DiskType = "SSD", DiskHealthy = true, DiskFreeGB = 300, DiskFreePercent = 40, GamePath = @"C:\Steam\TslGame.exe",
             Memory = { new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 }, new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 } }, Gpus = { new Gpu { Name = "RTX", Hz = 240, DriverDate = DateTime.Now } },
-            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = new Dictionary<string, int>(), MemoryTestPassed = true, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0,
-            GameSettings = new Dictionary<string, string> { ["InGameFrameRateLimitType"] = "Customizable", ["InGameCustomFrameRateLimit"] = "239.98" }
+            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = new Dictionary<string, int>(), MemoryTestPassed = true, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0
         };
         static Level? Of(SystemFacts f, string id) => FactRules.Evaluate(f).FirstOrDefault(x => x.Id == id)?.Level;
 
