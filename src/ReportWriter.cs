@@ -20,8 +20,10 @@ namespace FrameDropChecker
         /// <summary>결과 화면에 보일 항목. 램 검사는 사람이 직접 시킨 일이므로, 정상이거나 다른 문제가 많아도 결과를 보인다.</summary>
         public static List<Finding> Summary(IReadOnlyList<Finding> all)
         {
-            var shown = all.Where(x => x.Level == Level.Critical || x.Level == Level.Warning || x.Id == "session").Take(5).ToList();
-            if (shown.Count == 0) shown = all.Where(x => x.Level == Level.Info).Take(3).ToList();
+            var shown = all.Where(x => x.Level == Level.Critical || x.Level == Level.Warning).Take(5).ToList();
+            bool clear = shown.Count == 0;
+            shown.AddRange(all.Where(x => x.Id == "session").ToList());
+            if (clear) shown.AddRange(all.Where(x => x.Level == Level.Info && x.Id != "session").Take(3).ToList());
             shown.AddRange(all.Where(x => x.Id == "memory-test" && x.Level != Level.Unknown && !shown.Contains(x)).ToList());
             return shown;
         }
@@ -29,7 +31,8 @@ namespace FrameDropChecker
         public static string Headline(IReadOnlyList<Finding> all)
         {
             var first = Sort(all).FirstOrDefault(x => x.Level == Level.Critical || x.Level == Level.Warning);
-            return first == null ? "뚜렷한 문제를 찾지 못했습니다" : first.Title;
+            // 프레임을 재지 못했거나 전체적으로 낮으면 문제가 없다고 하지 않는다.
+            return (first ?? all.FirstOrDefault(x => x.Id == "session" && x.Level != Level.Good))?.Title ?? "뚜렷한 문제를 찾지 못했습니다";
         }
 
         public static string Build(SystemFacts facts, IReadOnlyList<Finding> findings, IReadOnlyList<Sample> samples, SessionResult session)
@@ -45,7 +48,7 @@ namespace FrameDropChecker
             {
                 var items = findings.Where(x => x.Level == level.Level).ToList();
                 if (items.Count == 0) continue;
-                html.Append($"<details{(level.Level <= Level.Info ? " open" : "")}><summary>{level.Name} <span>{items.Count}건</span></summary><ul>");
+                html.Append($"<details{(level.Level <= Level.Info || level.Level == Level.Unknown && items.Any(x => x.Id == "session") ? " open" : "")}><summary>{level.Name} <span>{items.Count}건</span></summary><ul>");
                 foreach (var x in items)
                     html.Append($"<li><span class='mark {level.Css}' aria-hidden='true'>{level.Icon}</span><div><h3>{E(x.Title)}</h3><p>{E(x.Evidence)}</p>{(x.Todo == "" ? "" : $"<p><b>해결</b> {E(x.Todo)}</p>")}</div></li>");
                 html.Append("</ul></details>");
@@ -54,7 +57,7 @@ namespace FrameDropChecker
             if (session.Usable && session.Events.Count > 0)
             {
                 html.Append("<h2>프레임이 급락한 순간</h2><div class='scroll'><table><thead><tr><th>시각</th><th>길이</th><th>최저 프레임</th><th>가장 긴 멈춤</th><th>원인 추정</th></tr></thead><tbody>");
-                foreach (var e in session.Events.OrderByDescending(x => x.Seconds * (session.NormalFps.Value - x.LowestFps)).Take(30).OrderBy(x => x.Start))
+                foreach (var e in session.Events.OrderByDescending(x => x.Effect(session.NormalFps.Value)).Take(30).OrderBy(x => x.Start))
                     html.Append($"<tr><td>{e.Start:HH:mm:ss}</td><td>{e.Seconds}초</td><td>{e.LowestFps:0}</td><td>{e.WorstMs:0}ms</td><td>{E(DipAnalyzer.CauseName(e.Cause) + (e.Program == null ? "" : " (" + e.Program + ")"))}</td></tr>");
                 html.Append("</tbody></table></div>");
                 if (session.Events.Count > 30) html.Append($"<p class='note'>{session.Events.Count}번 중 영향이 큰 30번</p>");

@@ -31,7 +31,7 @@ namespace FrameDropChecker
         readonly TableLayoutPanel layout = new TableLayoutPanel(), order = new Grid(), rows = new Grid(), buttons = new Grid();
         readonly ScrollArea scroll = new ScrollArea();
         readonly CardButton action = new CardButton { Primary = true }, basic = new CardButton();
-        readonly LinkLabel openReport = new LinkLabel(), openFolder = new LinkLabel(), undo = new LinkLabel(), memoryTest = new LinkLabel();
+        readonly LinkLabel openReport = new LinkLabel(), openFolder = new LinkLabel(), undo = new LinkLabel(), memoryTest = new LinkLabel(), again = new LinkLabel();
         readonly Font head = Theme.Font(17, true), body = Theme.Font(15.5f), strong = Theme.Font(15.5f, true), tiny = Theme.Font(14.5f);
         /// <summary>결과 표에서 위에 선을 긋는 줄.</summary>
         readonly HashSet<int> ruled = new HashSet<int>();
@@ -42,6 +42,12 @@ namespace FrameDropChecker
         int closeIn;
         List<FixItem> fixes = new List<FixItem>();
         string report;
+        /// <summary>기록을 읽지 못해 한 번 더 분석할 수 있다. 새로 점검하면 그 기록이 지워진다.</summary>
+        bool retry;
+        /// <summary>화면이 바뀐 때. 두 번 누른 것이 새 화면의 버튼까지 누르지 않게 한다.</summary>
+        readonly Stopwatch shown = Stopwatch.StartNew();
+        bool JustShown => shown.ElapsedMilliseconds < SystemInformation.DoubleClickTime;
+        string AgainText => retry ? "다시 분석하기" : "다시 점검하기";
 
         public MainForm(UserContext user)
         {
@@ -75,13 +81,14 @@ namespace FrameDropChecker
             action.Click += async (s, e) => await OnAction();
             basic.Text = "기본 모드로 점검 (주의)"; basic.Enabled = SensorLog.Supported;
             basic.Note = SensorLog.Supported ? "온도와 전력도 기록합니다.\n배그 중 NVIDIA 도구가 켜집니다." : "NVIDIA 그래픽카드에서만 됩니다.";
-            basic.Click += async (s, e) => { if (step == Step.Ready && ConfirmBasic()) await Guard(() => StartRecording(true)); };
+            basic.Click += async (s, e) => { if (step == Step.Ready && !JustShown && ConfirmBasic()) await Guard(() => StartRecording(true)); };
             var results = Links(AnchorStyles.Right); var tools = Links(AnchorStyles.Left);
             AddLink(results, openReport, "자세한 결과 보기", () => OpenInExplorer(report));
             AddLink(results, openFolder, "결과 파일 위치 열기", () => OpenInExplorer("/select,\"" + report + "\"", true));
             AddLink(tools, memoryTest, "램 검사하기", TestMemory);
             AddLink(tools, undo, "바꾼 설정 되돌리기", UndoFixes);
-            openFolder.Margin = undo.Margin = new Padding(Theme.Px(22), 0, 0, 0);
+            AddLink(tools, again, AgainText, async () => await Again());
+            openFolder.Margin = undo.Margin = again.Margin = new Padding(Theme.Px(22), 0, 0, 0);
 
             buttons.ColumnCount = 3; buttons.RowCount = 1; buttons.AutoSize = true; buttons.Dock = DockStyle.Fill;
             for (int i = 0; i < 3; i++) buttons.ColumnStyles.Add(new ColumnStyle());
@@ -212,17 +219,22 @@ namespace FrameDropChecker
             action.Note = ready ? "프레임, CPU, 메모리, 저장장치를 기록합니다." : "";
             openReport.Visible = openFolder.Visible = report != null && (next == Step.Done || next == Step.Fixed);
             basic.Visible = order.Visible = risk.Visible = ready;
-            memoryTest.Visible = ready || next == Step.Done || next == Step.Fixed;
-            undo.Visible = memoryTest.Visible && fixer.CanUndo;
+            // 창을 띄우기 전에는 Visible이 언제나 false로 읽히므로, 방금 넣은 값을 되읽지 않는다.
+            bool finished = next == Step.Done || next == Step.Fixed;
+            memoryTest.Visible = ready || finished;
+            undo.Visible = (ready || finished) && fixer.CanUndo;
+            // 큰 버튼이 고치기일 때도 고치지 않고 다시 점검할 수 있게 한다.
+            again.Visible = next == Step.Done && fixes.Count > 0; again.Text = AgainText;
 
             wave.Visible = next != Step.Done; chart.Visible = graph; scroll.Visible = !ready;
             wave.Steps = ready ? order.ColumnCount : 0;
-            Share(wave, ready ? 100 : wave.Visible ? 45 : 0); Share(chart, graph ? 46 : 0); Share(scroll, ready ? 0 : 54);
+            Share(wave, ready ? 100 : next != Step.Done ? 45 : 0); Share(chart, graph ? 46 : 0); Share(scroll, ready ? 0 : 54);
             buttons.Margin = new Padding(Theme.Px(Side), 0, Theme.Px(ready ? Side : Side - LinkInset * 2), Theme.Px(16));
             buttons.ColumnStyles[0] = ready ? new ColumnStyle(SizeType.Percent, 53) : new ColumnStyle();
             buttons.ColumnStyles[1] = ready ? new ColumnStyle(SizeType.Percent, 47) : new ColumnStyle();
             buttons.ColumnStyles[2] = ready ? new ColumnStyle() : new ColumnStyle(SizeType.Percent, 100);
             layout.ResumeLayout(true);
+            shown.Restart();
             scroll.AutoScrollPosition = Point.Empty;
             // 분석하는 동안 꺼진 버튼에서 초점이 램 검사로 넘어가, Enter로 재부팅 확인 창이 열리지 않게 한다.
             if (enabled) ActiveControl = action;
@@ -234,10 +246,17 @@ namespace FrameDropChecker
 
         async Task OnAction()
         {
+            if (JustShown) return;
             if (step == Step.Ready) await Guard(() => StartRecording(false));
             else if (step == Step.Started) Close();
             else if (step == Step.Done && fixes.Count > 0) await Guard(() => { ApplyFixes(); return Task.CompletedTask; });
-            else if (step == Step.Done || step == Step.Fixed) { report = null; ShowReady(); }
+            else if (step == Step.Done || step == Step.Fixed) await Again();
+        }
+
+        async Task Again()
+        {
+            if (retry) await Guard(Analyze);
+            else { report = null; ShowReady(); }
         }
 
         async Task Guard(Func<Task> work)
@@ -245,6 +264,7 @@ namespace FrameDropChecker
             try { await work(); }
             catch (Exception e)
             {
+                if (IsDisposed) return;     // 일하는 동안 창을 닫았으면 알릴 곳이 없다.
                 Ask(e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 if (step == Step.Working) ShowReady();
             }
@@ -252,6 +272,7 @@ namespace FrameDropChecker
 
         async Task StartRecording(bool withGpu)
         {
+            retry = false;     // 남아 있던 기록은 새로 시작하면서 지워진다.
             Message("");
             Show(Step.Working, "점검을 준비하고 있습니다", "배그는 아직 켜지 마세요.", "준비 중", false);
             await Task.Run(() => recorder.Start(withGpu));
@@ -273,10 +294,10 @@ namespace FrameDropChecker
                 catch (Exception e) when (!(e is OutOfMemoryException)) { samples = new List<Sample>(); error = e.Message; }
                 var found = FactRules.Evaluate(facts);
                 session = DipAnalyzer.Analyze(samples, facts.VideoMemoryMB);
-                // 기록을 읽지 못했으면 한 번은 남겨 두어, 다시 열 때 재시도한다.
-                bool retry = error != null && recorder.KeepForRetry();
+                // 기록을 읽지 못했으면 한 번은 남겨 두어 다시 분석할 수 있게 한다.
+                retry = error != null && recorder.KeepForRetry();
                 if (error != null) session.Problem = error;
-                if (retry) session.Todo = "프로그램을 닫았다가 다시 여세요.";
+                if (retry) session.Todo = $"[{AgainText}]를 누르세요.";
                 var limit = DipAnalyzer.FrameLimit(session, facts.RefreshRate);
                 if (limit != null) found.Add(limit);
                 all = ReportWriter.Sort(DipAnalyzer.Describe(session, found).Concat(DipAnalyzer.DescribeHardware(samples)).Concat(found));
@@ -295,7 +316,7 @@ namespace FrameDropChecker
             string heading = ReportWriter.Headline(all), text = session.Usable ? (session.Events.Count > 0 ? $"프레임 급락 {session.Events.Count}번" : "프레임 급락 없음") : "PC 구성만 확인했습니다.";
             if (heading.StartsWith(DipAnalyzer.MainPrefix)) { heading = heading.Substring(DipAnalyzer.MainPrefix.Length); text = "주된 원인 추정. " + text; }
             if (session.Usable) chart.Show(session);
-            Show(Step.Done, heading, text, count > 0 ? $"자동으로 고치기 ({count}개)" : "다시 점검하기", graph: session.Usable);
+            Show(Step.Done, heading, text, count > 0 ? $"자동으로 고치기 ({count}개)" : AgainText, graph: session.Usable);
         }
 
         void ApplyFixes()
@@ -307,7 +328,7 @@ namespace FrameDropChecker
             fixes.Clear();
             bool failed = messages.Any(m => m.StartsWith("실패"));
             Message(string.Join("\n", messages) + "\n\n나머지는 [자세한 결과 보기]를 보고 직접 바꾸세요.");
-            Show(Step.Fixed, failed ? "일부 설정을 바꾸지 못했습니다" : "설정을 바꿨습니다", "PC를 다시 시작한 뒤 다시 점검하세요.", "다시 점검하기");
+            Show(Step.Fixed, failed ? "일부 설정을 바꾸지 못했습니다" : "설정을 바꿨습니다", retry ? $"[{AgainText}]를 누르세요." : "PC를 다시 시작한 뒤 다시 점검하세요.", AgainText);
         }
 
         void UndoFixes()
@@ -318,7 +339,7 @@ namespace FrameDropChecker
                 var messages = fixer.Undo();
                 fixes.Clear();
                 Message(messages.Count == 0 ? "직접 바꾼 설정이라 그대로 두었습니다." : string.Join("\n", messages));
-                Show(Step.Fixed, messages.Any(m => m.StartsWith("실패")) ? "일부 설정을 되돌리지 못했습니다" : "되돌리기를 마쳤습니다", "PC를 다시 시작하세요.", "다시 점검하기");
+                Show(Step.Fixed, messages.Any(m => m.StartsWith("실패")) ? "일부 설정을 되돌리지 못했습니다" : "되돌리기를 마쳤습니다", "PC를 다시 시작하세요.", AgainText);
             }
             catch (Exception e) { Ask(e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         }
@@ -340,7 +361,7 @@ namespace FrameDropChecker
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }
             }
-            throw new IOException("결과 파일을 저장할 수 없습니다.");
+            throw new IOException("결과 파일을 저장하지 못했습니다.\nC 드라이브 공간을 비우고 프로그램을 다시 여세요.");
         }
 
         // 탐색기에 맡겨 브라우저가 관리자 권한으로 열리지 않게 한다.

@@ -46,12 +46,14 @@ namespace FrameDropChecker
         public bool HighPerformanceExists;
         public bool HasBattery;
         public bool? CoreIsolation;
-        public RegistryState GameDvr = new RegistryState(), BackgroundCapture = new RegistryState(), GameMode = new RegistryState(), GpuPreference = new RegistryState();
+        public RegistryState GameDvr = new RegistryState(), AppCapture = new RegistryState(), BackgroundCapture = new RegistryState(), GameMode = new RegistryState(), GpuPreference = new RegistryState();
         /// <summary>부품별 하드웨어 오류 건수. Windows 기록을 읽지 못했으면 null.</summary>
         public Dictionary<string, int> HardwareErrors;
-        /// <summary>마지막 Windows 메모리 진단의 결과. 검사한 적이 없으면 null.</summary>
+        /// <summary>마지막 Windows 메모리 진단의 결과. 결과가 없으면 null.</summary>
         public bool? MemoryTestPassed;
         public DateTime? MemoryTestAt;
+        /// <summary>마지막 검사가 취소되거나 멈췄는지, 그리고 Windows 기록을 읽지 못했는지.</summary>
+        public bool MemoryTestUnfinished, MemoryTestUnread;
         public int? CpuLimitEvents, GpuErrors, DiskErrors;
         /// <summary>지금 그래픽 드라이버를 설치하기 전에 남은 오류. 이미 지난 일이므로 GpuErrors에 넣지 않는다.</summary>
         public int OldGpuErrors;

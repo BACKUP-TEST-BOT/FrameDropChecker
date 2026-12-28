@@ -23,7 +23,7 @@ namespace FrameDropChecker
                     string longer = line == null ? word : line + " " + word;
                     if (string.IsNullOrWhiteSpace(line) || Measure(longer, font).Width <= width) line = longer;
                     else { lines.Add(line); line = word; }
-                    while (line.Length > 1 && line.IndexOf(' ') < 0 && Measure(line, font).Width > width)
+                    while (line.Length > 1 && !(line.Length == 2 && char.IsSurrogatePair(line, 0)) && line.IndexOf(' ') < 0 && Measure(line, font).Width > width)
                     {
                         int cut = Cut(line, font, width);
                         lines.Add(line.Substring(0, cut)); line = line.Substring(cut);
@@ -40,7 +40,9 @@ namespace FrameDropChecker
             int cut = 1, over = word.Length;
             while (over - cut > 1) { int middle = (cut + over) / 2; if (Measure(word.Substring(0, middle), font).Width > width) over = middle; else cut = middle; }
             int mark = word.LastIndexOfAny(new[] { '.', '\\', '/', '-', '_' }, cut - 1) + 1;
-            return mark > cut / 2 ? mark : cut;
+            if (mark > cut / 2) return mark;
+            // 그림 문자는 두 칸이 한 글자이므로 그 사이를 자르지 않는다.
+            return !char.IsLowSurrogate(word[cut]) ? cut : cut > 1 ? cut - 1 : 2;
         }
 
         // Graphics 없이 재면 NoPadding이 무시되어 실제로 그리는 폭보다 넓게 나온다.

@@ -85,7 +85,7 @@ namespace FrameDropChecker
             var paths = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(File.ReadAllText(StateFile));
             string folder = paths["folder"], events = Path.Combine(folder, "events.etl"); paths.Remove("folder");
             string counters = Directory.GetFiles(folder, "*.blg", SearchOption.AllDirectories).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
-            if (counters == null || !File.Exists(events)) throw new InvalidOperationException("기록 파일이 없습니다. 다시 점검하세요.");
+            if (counters == null || !File.Exists(events)) throw new InvalidOperationException("기록 파일이 없습니다.");
             var samples = SampleBuilder.Build(PerformanceLog.Read(counters, paths), GraphicsTrace.Read(events, gameName + ".exe"), facts, gameName);
             SensorLog.Merge(samples, SensorLog.Read(Path.Combine(folder, SensorFile)));
             return samples;

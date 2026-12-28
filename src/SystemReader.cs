@@ -73,6 +73,7 @@ namespace FrameDropChecker
             Try(() => f.GamePath = FindGame(user));
             if (f.GameDrive != null) { Try(() => ReadDisk(f)); }
             f.GameDvr = Get(user.Root, DvrKey, "GameDVR_Enabled");
+            f.AppCapture = Get(user.Root, CaptureKey, "AppCaptureEnabled");
             f.BackgroundCapture = Get(user.Root, CaptureKey, "HistoricalCaptureEnabled");
             f.GameMode = Get(user.Root, GameBarKey, "AutoGameModeEnabled");
             if (f.GamePath != null) f.GpuPreference = Get(user.Root, GpuKey, f.GamePath);
@@ -163,12 +164,26 @@ namespace FrameDropChecker
             f.DiskHealthy = Number(disk, "HealthStatus") == 0;
         }
 
-        // Windows 메모리 진단은 다시 시작한 뒤 결과를 1101·1201(정상), 1102·1202(오류)로 남긴다.
+        // Windows 메모리 진단은 다시 시작한 뒤 결과를 1101·1201(정상), 1102·1202(오류)로 남긴다. 1103(취소)과 1104(완료하지 못함)에는 결과가 없다.
         static void ReadMemoryTest(SystemFacts f)
         {
-            var query = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='Microsoft-Windows-MemoryDiagnostics-Results'] and (EventID=1101 or EventID=1102 or EventID=1201 or EventID=1202)]]") { ReverseDirection = true };
-            try { using (var reader = new EventLogReader(query)) using (var e = reader.ReadEvent()) if (e != null) { f.MemoryTestPassed = e.Id == 1101 || e.Id == 1201; f.MemoryTestAt = e.TimeCreated; } }
-            catch (Exception e) when (e is EventLogException || e is UnauthorizedAccessException) { Trace.WriteLine(e); }
+            var query = new EventLogQuery("System", PathType.LogName, "*[System[Provider[@Name='Microsoft-Windows-MemoryDiagnostics-Results'] and (EventID=1101 or EventID=1102 or EventID=1103 or EventID=1104 or EventID=1201 or EventID=1202)]]") { ReverseDirection = true };
+            try
+            {
+                using (var reader = new EventLogReader(query))
+                    for (var e = reader.ReadEvent(); e != null; e = reader.ReadEvent())
+                        using (e) if (TakeMemoryTest(f, e.Id, e.TimeCreated)) break;
+            }
+            catch (Exception e) when (e is EventLogException || e is UnauthorizedAccessException) { f.MemoryTestUnread = true; Trace.WriteLine(e); }
+        }
+
+        /// <summary>최근 기록부터 하나씩 넣는다. 결과가 있는 기록이면 true.</summary>
+        internal static bool TakeMemoryTest(SystemFacts f, int id, DateTime? at)
+        {
+            bool finished = id != 1103 && id != 1104;
+            if (finished) f.MemoryTestPassed = id == 1101 || id == 1201; else f.MemoryTestUnfinished = true;
+            if (finished || f.MemoryTestAt == null) f.MemoryTestAt = at;
+            return finished;
         }
 
         internal static string VendorOf(string driver)

@@ -53,7 +53,11 @@ namespace FrameDropChecker.Tests
         {
             var all = Play(600, i => 180 + i % 5);
             all[300].WorstMs = 440;
-            Assert.Equal("0.4초 멈춤", FrameChart.Label(Assert.Single(DipAnalyzer.Analyze(all, null).Events)));
+            var result = DipAnalyzer.Analyze(all, null);
+            Assert.Equal("0.4초 멈춤", FrameChart.Label(Assert.Single(result.Events)));
+            Assert.Contains("가장 긴 멈춤 0.4초.", DipAnalyzer.Describe(result, new List<Finding>())[0].Evidence);
+            // 마우스를 쓰지 않아도 시각과 원인을 들을 수 있다.
+            using (var chart = new FrameChart()) { chart.Show(result); Assert.Contains("20:05:00 0.4초 멈춤 " + DipAnalyzer.CauseName(result.Events[0].Cause), chart.AccessibleName); }
         }
 
         [Fact] public void 평소_프레임이_0이어도_그리다_죽지_않는다()

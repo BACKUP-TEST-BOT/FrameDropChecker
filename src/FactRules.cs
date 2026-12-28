@@ -40,6 +40,8 @@ namespace FrameDropChecker
             var r = new List<Finding>();
             void Add(Level level, string id, string title, string evidence, string todo = "") => r.Add(new Finding(level, id, title, evidence, todo));
 
+            // 램 불량이나 CPU·메모리 오류가 있으면 오버클럭부터 끄게 하므로, XMP를 켜라고 하지 않는다.
+            bool stable = f.MemoryTestPassed != false && f.HardwareErrors?.Keys.Any(x => x != Pcie) != true;
             const string xmp = "BIOS에서 XMP(인텔) 또는 EXPO(AMD)를 켜세요. 불안정하면 다시 끄세요.";
             if (f.Memory.Count == 0) Add(Level.Unknown, "memory", "메모리 속도와 구성", "메모리 정보를 읽지 못했습니다.", "작업 관리자 > 성능 > 메모리에서 확인하세요.");
             else
@@ -48,8 +50,8 @@ namespace FrameDropChecker
                 int? rated = f.Memory.Min(m => m.Rated);
                 int type = f.Memory[0].Type;
                 if (speed <= 0) Add(Level.Unknown, "memory", "메모리 속도", "현재 속도를 읽지 못했습니다.", "작업 관리자 > 성능 > 메모리에서 속도를 확인하세요.");
-                else if (rated != null && speed < rated * 0.95) Add(Level.Critical, "memory-speed", "메모리가 제 속도로 돌지 않습니다", $"정격 {rated}, 현재 {speed}입니다.", xmp);
-                else if (rated == null && !f.HasBattery && (type == 34 && speed <= 4800 || type == 26 && speed <= 2666)) Add(Level.Info, "memory-speed-maybe", "메모리가 느리게 돌고 있을 수 있습니다", $"현재 {speed}입니다. 정격은 확인하지 못했습니다.", "메모리 스티커의 속도가 더 빠르면 " + xmp);
+                else if (rated != null && speed < rated * 0.95) { if (stable) Add(Level.Critical, "memory-speed", "메모리가 제 속도로 돌지 않습니다", $"정격 {rated}, 현재 {speed}입니다.", xmp); }
+                else if (rated == null && !f.HasBattery && (type == 34 && speed <= 4800 || type == 26 && speed <= 2666)) { if (stable) Add(Level.Info, "memory-speed-maybe", "메모리가 느리게 돌고 있을 수 있습니다", $"현재 {speed}입니다. 정격은 확인하지 못했습니다.", "메모리 스티커의 속도가 더 빠르면 " + xmp); }
                 else Add(Level.Good, "memory", "메모리 속도", $"{speed}입니다.");
                 if (f.Memory.Count == 1) Add(Level.Critical, "memory-single", "메모리가 1개만 꽂혀 있습니다", "1개면 프레임이 크게 떨어질 수 있습니다.", "같은 제품을 1개 더 꽂으세요.");
             }
@@ -81,9 +83,12 @@ namespace FrameDropChecker
                 Add(minor ? Level.Warning : Level.Critical, "hardware-errors", "하드웨어 오류 기록이 있습니다", "최근 14일 동안 " + string.Join(", ", f.HardwareErrors.OrderByDescending(x => x.Value).Select(x => $"{x.Key} {x.Value}건")) + "입니다.",
                     (minor ? "" : "CPU와 메모리 오버클럭을 끄세요. ") + (Has("메모리") ? "[램 검사하기]를 누르세요. " : "") + (Has(Pcie) ? "그래픽카드와 SSD를 다시 꽂으세요. " : "") + "계속되면 부품을 점검받으세요.");
             }
-            if (f.MemoryTestPassed == null) Add(Level.Unknown, "memory-test", "램 불량 검사", "검사 기록이 없습니다.", "해결되지 않거나 튕기면 [램 검사하기]를 누르세요. (PC 재부팅)");
-            else if (f.MemoryTestPassed == true) Add(Level.Good, "memory-test", "램 불량 검사", $"{f.MemoryTestAt:yyyy-MM-dd} 검사에서 오류가 없었습니다.");
-            else Add(Level.Critical, "memory-test", "램 검사에서 오류가 나왔습니다", $"{f.MemoryTestAt:yyyy-MM-dd} 검사 결과입니다. 램 불량일 수 있습니다.", "XMP/EXPO를 끄고 다시 검사하세요. 또 나오면 1개씩 검사해 불량 램을 교환하세요.");
+            string unfinished = f.MemoryTestUnfinished ? " 마지막 검사는 끝나지 않았습니다." : "";
+            if (f.MemoryTestPassed == null && f.MemoryTestUnread) Add(Level.Unknown, "memory-test", "램 불량 검사", "Windows 기록을 읽지 못했습니다.");
+            else if (f.MemoryTestPassed == null && f.MemoryTestUnfinished) Add(Level.Info, "memory-test", "램 불량 검사", $"{f.MemoryTestAt:yyyy-MM-dd} 검사가 끝나지 않았습니다.", "[램 검사하기]로 다시 검사하세요. (PC 재부팅)");
+            else if (f.MemoryTestPassed == null) Add(Level.Unknown, "memory-test", "램 불량 검사", "검사 기록이 없습니다.", "해결되지 않거나 튕기면 [램 검사하기]를 누르세요. (PC 재부팅)");
+            else if (f.MemoryTestPassed == true) Add(Level.Good, "memory-test", "램 불량 검사", $"{f.MemoryTestAt:yyyy-MM-dd} 검사에서 오류가 없었습니다." + unfinished);
+            else Add(Level.Critical, "memory-test", "램 검사에서 오류가 나왔습니다", $"{f.MemoryTestAt:yyyy-MM-dd} 검사 결과입니다. 램 불량일 수 있습니다." + unfinished, "XMP/EXPO를 끄고 다시 검사하세요. 또 나오면 1개씩 검사해 불량 램을 교환하세요.");
             Events(f.CpuLimitEvents, Level.Warning, "cpu-limit-events", "CPU 속도가 강제로 제한된 기록", "CPU 쿨러와 BIOS 전력 제한을 확인하세요.");
             const string gpuErrors = "그래픽 드라이버 오류 기록";
             if (f.GpuErrors > 0)
@@ -116,7 +121,7 @@ namespace FrameDropChecker
             else Add(Level.Info, "power", "전원 설정이 고성능이 아닙니다", "CPU 속도가 늦게 오를 수 있습니다.", f.HighPerformanceExists ? "[자동으로 고치기]를 누르세요." : "Windows 설정 > 시스템 > 전원에서 최고 성능을 고르세요.");
             if (f.HasBattery) Add(Level.Info, "battery", "노트북으로 보입니다", "배터리가 있습니다.", "충전기를 연결하고 성능 모드를 켜세요.");
             if (f.BackgroundCapture.Is(1)) Add(Level.Warning, "capture", "Windows가 게임을 계속 녹화하고 있습니다", "백그라운드 녹화가 켜져 있습니다.", "[자동으로 고치기]를 누르세요.");
-            else if (!f.GameDvr.Is(0)) Add(Level.Info, "capture", "Windows 게임 녹화 기능이 켜져 있습니다", "녹화 중이 아니면 영향은 작습니다.", "Win+G 녹화를 안 쓰면 [자동으로 고치기]를 누르세요.");
+            else if (!f.GameDvr.Is(0) || !f.AppCapture.Is(0)) Add(Level.Info, "capture", "Windows 게임 녹화 기능이 켜져 있습니다", "녹화 중이 아니면 영향은 작습니다.", "Win+G 녹화를 안 쓰면 [자동으로 고치기]를 누르세요.");
             if (f.GameMode.Is(0)) Add(Level.Info, "game-mode", "Windows 게임 모드가 꺼져 있습니다", "게임 중 뒤쪽 작업을 줄이는 기능입니다.", "[자동으로 고치기]를 누르세요.");
             if (f.CoreIsolation == true) Add(Level.Info, "core-isolation", "메모리 무결성이 켜져 있습니다", "프레임이 조금 낮아질 수 있습니다.", "보안 기능이라 그대로 두세요.");
             if (f.UptimeDays > 7) Add(Level.Info, "uptime", "PC를 오래 켜 두었습니다", $"{f.UptimeDays:0}일째입니다.", "시스템 종료 말고 [다시 시작]을 누르세요.");

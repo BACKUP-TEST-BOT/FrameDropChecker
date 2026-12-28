@@ -66,14 +66,12 @@ namespace FrameDropChecker
         public void Show(SessionResult result)
         {
             session = result; pointed = null; tip.SetToolTip(this, "");
-            AccessibleName = $"평소 {result.NormalFps:0} 프레임. " + (result.Events.Count == 0 ? "급락 없음." : $"급락 {result.Events.Count}번. 심한 것부터 " + string.Join(", ", result.Events.OrderByDescending(e => Effect(e, result.NormalFps.Value)).Take(3).Select(Label)) + ".");
+            AccessibleName = $"평소 {result.NormalFps:0} 프레임. " + (result.Events.Count == 0 ? "급락 없음." : $"급락 {result.Events.Count}번. 심한 것부터 " + string.Join(", ", result.Events.OrderByDescending(e => e.Effect(result.NormalFps.Value)).Take(3).Select(e => $"{e.Start:HH:mm:ss} {Label(e)}{(e.Froze ? "" : " 프레임")} {DipAnalyzer.CauseName(e.Cause)}")) + ".");
             Invalidate();
         }
 
         /// <summary>프레임이 떨어졌으면 최저 프레임을, 프레임은 그대로인데 화면이 멈췄으면 멈춘 시간을 적는다.</summary>
         internal static string Label(DipEvent e) => e.Froze ? $"{e.WorstMs / 1000:0.0}초 멈춤" : $"{e.LowestFps:0}";
-
-        static double Effect(DipEvent e, double normal) => e.Seconds * Math.Max(1, normal - e.LowestFps);
 
         internal static List<int> GridLines(double normal)
         {
@@ -131,7 +129,7 @@ namespace FrameDropChecker
             for (int i = 0; i < play.Count; i++) index[play[i].Time] = i;
             string main = session.MainCause;
             // 급락이 아주 많으면 점이 선을 덮으므로, 영향이 큰 것에만 점을 찍는다.
-            var worst = new HashSet<DipEvent>(session.Events.OrderByDescending(d => Effect(d, normal)).Take(MaximumMarks));
+            var worst = new HashSet<DipEvent>(session.Events.OrderByDescending(d => d.Effect(normal)).Take(MaximumMarks));
             foreach (var dip in session.Events)
             {
                 if (!index.TryGetValue(dip.Start, out int from) || !index.TryGetValue(dip.End, out int to) || to < from) continue;
@@ -155,7 +153,7 @@ namespace FrameDropChecker
                 using (var dot = new SolidBrush(dip.Cause == main ? Theme.Drop : Theme.Other)) g.FillEllipse(dot, at.X - r, at.Y - r, r * 2, r * 2);
             }
             bool first = true; int shown = 0;
-            foreach (var (at, dip) in marks.OrderByDescending(m => Effect(m.Event, normal)))
+            foreach (var (at, dip) in marks.OrderByDescending(m => m.Event.Effect(normal)))
             {
                 if (shown == MaximumLabels) break;
                 var font = first ? big : bold; string label = Label(dip); var size = WordWrap.Measure(label, font);
@@ -210,7 +208,7 @@ namespace FrameDropChecker
             var near = marks.Where(m => Math.Abs(m.At.X - e.X) <= Theme.Px(10)).OrderBy(m => Math.Abs(m.At.X - e.X)).Select(m => m.Event).FirstOrDefault();
             if (near == pointed) return;
             pointed = near;
-            tip.SetToolTip(this, near == null ? "" : $"{near.Start:HH:mm:ss}부터 {near.Seconds}초, 최저 {near.LowestFps:0} 프레임\n{DipAnalyzer.CauseName(near.Cause)}{(near.Program == null ? "" : " (" + near.Program + ")")}");
+            tip.SetToolTip(this, near == null ? "" : $"{near.Start:HH:mm:ss}부터 {near.Seconds}초, {(near.Froze ? Label(near) : $"최저 {near.LowestFps:0} 프레임")}\n{DipAnalyzer.CauseName(near.Cause)}{(near.Program == null ? "" : " (" + near.Program + ")")}");
         }
 
         protected override void Dispose(bool disposing) { if (disposing) { small.Dispose(); bold.Dispose(); big.Dispose(); tip.Dispose(); } base.Dispose(disposing); }

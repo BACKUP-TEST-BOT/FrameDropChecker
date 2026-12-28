@@ -38,7 +38,7 @@ namespace FrameDropChecker
             if (!check.Wait(CheckMilliseconds) || check.Result == null) return null;
             var release = check.Result;
             if (!IsNewer(release.Version, Current)) { Try(() => { if (Directory.Exists(Folder)) Directory.Delete(Folder, true); return ""; }); return null; }
-            if (TriedRecently(Folder, release.Version, DateTime.UtcNow)) return null;
+            if (Try(() => TriedRecently(Folder, release.Version, DateTime.UtcNow) ? "" : null) != null) return null;
             string setup = NoticeForm.ShowWhile(Task.Run(() => Try(() => Download(release, Folder))), "새 버전으로 바꾸는 중입니다", $"{release.Version} 버전 설치 후 저절로 다시 열립니다.");
             // 설치가 실패해도 다음에 열 때는 지금 버전으로 점검할 수 있게 한다.
             return setup != null && Try(() => { MarkTried(Folder, release.Version); return setup; }) != null ? setup : null;

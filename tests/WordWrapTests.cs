@@ -27,6 +27,14 @@ namespace FrameDropChecker.Tests
 
         [Fact] public void 긴_이름은_구분_기호_뒤에서_나눈다() => Assert.EndsWith(".", WordWrap.Fit("Lenovo.Modern.ImController.PluginHost", Font, 150).Split('\n')[0]);
 
+        [Theory, InlineData(1), InlineData(30), InlineData(47), InlineData(150)] public void 그림_문자를_반으로_나누지_않는다(int width)
+        {
+            string word = "a" + string.Concat(Enumerable.Repeat("\U0001F3AE", 20));
+            var lines = WordWrap.Fit(word, Font, width).Split('\n');
+            Assert.Equal(word, string.Concat(lines));
+            Assert.All(lines, x => Assert.False(char.IsLowSurrogate(x[0])));
+        }
+
         [Theory, InlineData(1), InlineData(3)] public void 아주_좁아도_끝난다(int width) => Assert.Equal("가나다", WordWrap.Fit("가나다", Font, width).Replace("\n", ""));
 
         [Fact] public void 표는_줄바꿈된_글에_높이를_맞춘다()

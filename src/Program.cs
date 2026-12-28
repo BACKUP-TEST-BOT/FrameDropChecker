@@ -17,7 +17,7 @@ namespace FrameDropChecker
             if (SystemReader.IsGameRunning())
             {
                 GameWatch.ExitAfter(4);
-                if (args.Length == 0) NoticeForm.ShowFor(3, "배그가 켜져 있습니다", "배그를 끈 뒤 다시 여세요.");
+                if (args.Length == 0) NoticeForm.ShowFor(3, "배그가 켜져 있습니다", "배그를 끄고 10초 뒤 다시 여세요.");
                 return 2;
             }
             // 이 아래의 모든 창과 작업은 배그가 켜지는 즉시 끝난다.
@@ -30,10 +30,10 @@ namespace FrameDropChecker
             string setup;
             using (new Mutex(true, "FrameDropChecker.SingleInstance", out bool first))
             {
-                if (!first) { NoticeForm.ShowFor(5, "이미 켜져 있습니다", "작업 표시줄을 확인하세요."); return 0; }
+                if (!first) { NoticeForm.ShowFor(5, "이미 켜져 있습니다", "잠시 기다리거나 작업 표시줄을 확인하세요."); return 0; }
                 setup = Updater.Prepare();
                 if (setup == null) try { using (var user = new UserContext()) Application.Run(new MainForm(user)); }
-                catch (Exception e) when (e is InvalidOperationException || e is UnauthorizedAccessException || e is System.Security.SecurityException)
+                catch (Exception e) when (e is InvalidOperationException || e is System.IO.IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException)
                 { NoticeForm.ShowFor(20, "프로그램을 시작하지 못했습니다", e.Message); return 1; }
             }
             // 설치 프로그램은 이 프로그램이 켜져 있으면 멈추므로, 중복 실행 표시를 놓은 뒤에 시작한다.

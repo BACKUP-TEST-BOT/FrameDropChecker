@@ -38,6 +38,54 @@ namespace FrameDropChecker.Tests
 
         [Fact] public void 경기_기록이_없으면_프레임_제한을_말하지_않는다() => Assert.Null(DipAnalyzer.FrameLimit(new SessionResult(), 144));
 
+        // 다른 프로그램이 늘 27%를 쓰는 PC에서, 급락한 순간에 훨씬 더 쓰면 그것이 원인이다.
+        [Theory, InlineData(68, "background"), InlineData(33, "cpu")] public void 평소에도_다른_프로그램이_바쁜_PC에서는_더_치솟았는지로_가린다(double other, string cause)
+        {
+            var all = Match(300); foreach (var s in all) { s.OtherCpu = 27; s.Gpu = 45; }
+            Dip(all, 100, 8, s => { s.OtherCpu = other; s.TopProgram = "TestLoad"; s.TopCpu = 32; });
+            var e = Assert.Single(Run(all).Events);
+            Assert.Equal(cause, e.Cause); Assert.Equal(cause == "background" ? "TestLoad" : null, e.Program);
+        }
+
+        [Fact] public void 다른_프로그램이_평소에도_자주_치솟으면_원인으로_보지_않는다()
+        {
+            var all = Match(300); for (int i = 0; i < all.Count; i++) { all[i].OtherCpu = i % 20 < 11 ? 20 : 60; all[i].Gpu = 45; }
+            Dip(all, 100, 4, s => s.OtherCpu = 60);
+            Assert.Equal("cpu", Assert.Single(Run(all).Events).Cause);
+        }
+
+        // 실제로 PC를 쓰면서 잰 기록과 같은 모양: 평소에도 다섯 번에 한 번은 치솟지만 급락 때는 세 번에 두 번이다.
+        [Fact] public void 평소에_가끔_치솟아도_급락_때_훨씬_잦으면_다른_프로그램이_원인이다()
+        {
+            var all = Match(300); for (int i = 0; i < all.Count; i++) { all[i].OtherCpu = i % 14 < 3 ? 60 : 24; all[i].Gpu = 45; }
+            var load = new[] { 59, 45, 67, 76, 69, 94, 77, 46, 44 }; int k = 0;
+            Dip(all, 100, load.Length, s => { s.OtherCpu = load[k++]; s.TopProgram = "TestLoad"; s.TopCpu = 32; });
+            var e = Assert.Single(Run(all).Events);
+            Assert.Equal("background", e.Cause); Assert.Equal("TestLoad", e.Program);
+        }
+
+        // 1~2초는 평소의 튐과 우연히 겹치기 쉽다. 112번째 초는 평소에도 튀는 때다.
+        [Theory, InlineData(1), InlineData(2)] public void 짧은_급락이_평소의_튐과_겹친_것은_다른_프로그램_탓이_아니다(int seconds)
+        {
+            var all = Match(300); for (int i = 0; i < all.Count; i++) { all[i].OtherCpu = i % 14 < 3 ? 60 : 24; all[i].Gpu = 45; }
+            Dip(all, 112, seconds);
+            Assert.Equal("cpu", Assert.Single(Run(all).Events).Cause);
+        }
+
+        [Theory, InlineData("driver"), InlineData("video-memory")] public void 늘_바쁜_PC에서도_더_뚜렷한_원인을_먼저_본다(string cause)
+        {
+            var all = Match(300); foreach (var s in all) { s.OtherCpu = 27; s.Gpu = 45; }
+            Dip(all, 100, 8, s => { s.OtherCpu = 63; if (cause == "driver") s.DriverTime = 20; else s.VideoMemoryMB = 11900; });
+            Assert.Equal(cause, Assert.Single(Run(all).Events).Cause);
+        }
+
+        [Fact] public void 그래픽카드가_꽉_차서_배그가_덜_쓴_CPU는_다른_프로그램_탓이_아니다()
+        {
+            var all = Match(300); foreach (var s in all) s.OtherCpu = 27;
+            Dip(all, 100, 8, s => { s.OtherCpu = 63; s.Gpu = 99; });
+            Assert.Equal("gpu", Assert.Single(Run(all).Events).Cause);
+        }
+
         [Fact] public void 그래픽카드가_놀면서_떨어지면_CPU_쪽이다()
         {
             var all = Match(300); Dip(all, 100, 20, s => s.Gpu = 45);

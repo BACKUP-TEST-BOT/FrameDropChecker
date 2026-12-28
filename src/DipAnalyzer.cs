@@ -16,6 +16,8 @@ namespace FrameDropChecker
         public string Program;
         public double? LowestMemoryMB, GameMemoryMB, TopMemoryMB;
         public string MemoryProgram;
+        /// <summary>얼마나 크게, 오래 느껴졌는지. 프레임은 그대로인데 멈춘 것도 0이 되지 않는다.</summary>
+        internal double Effect(double normal) => Seconds * Math.Max(1, normal - LowestFps);
     }
 
     public sealed class SessionResult
@@ -193,6 +195,10 @@ namespace FrameDropChecker
                 // 평소에도 똑같이 나타나는 현상은 급락의 원인으로 보지 않는다.
                 if (now >= 0.3 && (usual == null || usual < 0.2 || now >= usual * 1.5)) return id;
             }
+            // 다른 프로그램이 늘 바쁜 PC에서는 평소보다 훨씬 자주 치솟았는지 본다. 1~2초는 평소의 튐과 우연히 겹치기 쉬워 뺀다.
+            // 그래픽카드가 꽉 차 배그가 느려지면 남은 CPU를 다른 프로그램이 더 쓰는데, 이것은 결과이지 원인이 아니다.
+            if (dip.Count >= 3 && Median(calm.Select(s => s.OtherCpu)) * 1.5 + 10 is double high && Median(dip.Select(s => s.OtherCpu)) > Math.Max(high, 15)
+                && Share(dip, (s, v) => s.OtherCpu > high, null) >= Share(calm, (s, v) => s.OtherCpu > high, null) * 2.5 && !(Median(dip.Select(s => s.Gpu)) >= 95)) return "background";
             double? gpu = Median(dip.Select(s => s.Gpu));
             if (gpu == null) return "unknown";
             return gpu >= 95 ? "gpu" : gpu < 85 ? "cpu" : "mixed";
@@ -281,7 +287,7 @@ namespace FrameDropChecker
 
             if (game.All(s => s.GpuTemp == null))
             {
-                r.Add(new Finding(Level.Unknown, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", "기록이 없습니다.", "기본 모드로 점검하세요. (NVIDIA 전용)"));
+                r.Add(new Finding(Level.Unknown, "gpu-sensor", "게임 중 그래픽카드 온도와 전력", "기록이 없습니다.", "기본 모드로 한 판 이상 점검하세요. (NVIDIA 전용)"));
                 return r;
             }
             int hot = game.Count(s => s.GpuHot == true), cut = game.Count(s => s.GpuPowerCut == true);
@@ -317,7 +323,8 @@ namespace FrameDropChecker
                 var events = s.Events.Where(e => e.Cause == cause).ToList();
                 var programs = events.Where(e => e.Program != null).Select(e => e.Program).Distinct().ToList();
                 string names = string.Join(", ", programs.Take(3));
-                string evidence = $"급락 {s.Events.Count}번 중 {count}번, {seconds}초. {s.NormalFps:0} → {events.Min(e => e.LowestFps):0} 프레임." + (names == "" ? "" : $" 프로그램: {names}");
+                string drop = events.All(e => e.Froze) ? $"가장 긴 멈춤 {events.Max(e => e.WorstMs) / 1000:0.0}초." : $"{s.NormalFps:0} → {events.Min(e => e.LowestFps):0} 프레임.";
+                string evidence = $"급락 {s.Events.Count}번 중 {count}번, {seconds}초. {drop}" + (names == "" ? "" : $" 프로그램: {names}");
                 double? lowest = events.Min(e => e.LowestMemoryMB);
                 if (cause == "memory")
                 {

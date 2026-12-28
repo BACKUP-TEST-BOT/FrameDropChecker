@@ -13,7 +13,7 @@ namespace FrameDropChecker.Tests
         {
             CpuName = "AMD Ryzen 7 7800X3D", MemoryGB = 31.8, PageFileMB = 4096, UptimeDays = 1, DiskType = "SSD", DiskHealthy = true, DiskFreeGB = 300, DiskFreePercent = 40, GamePath = @"C:\Steam\TslGame.exe",
             Memory = { new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 }, new MemoryStick { Speed = 6000, Rated = 6000, Type = 34 } }, Gpus = { new Gpu { Name = "RTX", Hz = 240, DriverDate = DateTime.Now } },
-            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = new Dictionary<string, int>(), MemoryTestPassed = true, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0
+            PowerPlan = PowerPlan.HighPerformance, HighPerformanceExists = true, GameDvr = new RegistryState { Exists = true, Value = 0 }, AppCapture = new RegistryState { Exists = true, Value = 0 }, HardwareErrors = new Dictionary<string, int>(), MemoryTestPassed = true, CpuLimitEvents = 0, GpuErrors = 0, DiskErrors = 0
         };
         static Level? Of(SystemFacts f, string id) => FactRules.Evaluate(f).FirstOrDefault(x => x.Id == id)?.Level;
 
@@ -26,8 +26,8 @@ namespace FrameDropChecker.Tests
 
         [Fact] public void 문제가_있는_구성을_찾는다()
         {
-            var f = Healthy(); f.Memory.RemoveAt(0); f.Memory[0].Speed = 4800; f.DiskType = "HDD"; f.HardwareErrors["CPU"] = 3; f.BackgroundCapture = new RegistryState { Exists = true, Value = 1 };
-            Assert.Equal(Level.Critical, Of(f, "memory-speed")); Assert.Equal(Level.Critical, Of(f, "memory-single")); Assert.Equal(Level.Critical, Of(f, "disk-hdd")); Assert.Equal(Level.Critical, Of(f, "hardware-errors")); Assert.Equal(Level.Warning, Of(f, "capture"));
+            var f = Healthy(); f.Memory.RemoveAt(0); f.Memory[0].Speed = 4800; f.DiskType = "HDD"; f.BackgroundCapture = new RegistryState { Exists = true, Value = 1 };
+            Assert.Equal(Level.Critical, Of(f, "memory-speed")); f.HardwareErrors["CPU"] = 3; Assert.Equal(Level.Critical, Of(f, "memory-single")); Assert.Equal(Level.Critical, Of(f, "disk-hdd")); Assert.Equal(Level.Critical, Of(f, "hardware-errors")); Assert.Equal(Level.Warning, Of(f, "capture"));
         }
 
         [Fact] public void 절반으로_보고된_메모리_속도는_정상이다() { var f = Healthy(); foreach (var m in f.Memory) m.Speed = 3000; Assert.Null(Of(f, "memory-speed")); }
@@ -56,13 +56,57 @@ namespace FrameDropChecker.Tests
             Assert.Contains("2026-03-05", FactRules.Evaluate(f).Single(x => x.Id == "memory-test").Evidence);
         }
 
+        static Finding MemoryTest(params int[] newestFirst)
+        {
+            var f = new SystemFacts();
+            for (int i = 0; i < newestFirst.Length && !SystemReader.TakeMemoryTest(f, newestFirst[i], new DateTime(2026, 3, 9 - i)); i++) { }
+            return FactRules.Evaluate(f).Single(x => x.Id == "memory-test");
+        }
+
+        [Theory, InlineData(1101, Level.Good), InlineData(1201, Level.Good), InlineData(1102, Level.Critical), InlineData(1202, Level.Critical), InlineData(1103, Level.Info), InlineData(1104, Level.Info)]
+        public void 램_검사_기록_번호대로_알린다(int id, Level level)
+        { var x = MemoryTest(id, 1101); if (level == Level.Info) x = MemoryTest(id); Assert.Equal(level, x.Level); Assert.Contains("2026-03-09", x.Evidence); Assert.Equal(new[] { "session", "memory-test" }.OrderBy(i => i), Ids(F(Level.Good, "session"), x).OrderBy(i => i)); }
+
+        [Fact] public void 검사를_취소했으면_그_전_결과와_함께_알린다()
+        { var x = MemoryTest(1103, 1104, 1102, 1101); Assert.Equal(Level.Critical, x.Level); Assert.Contains("2026-03-07", x.Evidence); Assert.Contains("끝나지 않았습니다", x.Evidence); }
+
+        [Fact] public void 램_검사_기록을_읽지_못했으면_없다고_하지_않는다() =>
+            Assert.Contains("읽지 못했습니다", FactRules.Evaluate(new SystemFacts { MemoryTestUnread = true }).Single(x => x.Id == "memory-test").Evidence);
+
         [Fact] public void 램을_검사한_적이_없으면_보이지_않는다() => Assert.Equal(new[] { "session" }, Ids(F(Level.Unknown, "memory-test"), F(Level.Good, "session")));
-        [Fact] public void 문제가_없으면_참고_항목을_세_개까지_보인다() => Assert.Equal(new[] { "a", "b", "c" }, Ids(F(Level.Info, "a"), F(Level.Info, "b"), F(Level.Info, "c"), F(Level.Info, "d"), F(Level.Good, "disk")));
+        [Fact] public void 문제가_많아도_기록을_읽지_못한_이유는_빠지지_않는다() =>
+            Assert.Equal(new[] { "p1", "p2", "p3", "p4", "p5", "session" }, Ids(Enumerable.Range(1, 6).Select(i => F(Level.Critical, "p" + i)).Concat(new[] { F(Level.Unknown, "session") }).ToArray()));
+
+        [Theory, InlineData(Level.Unknown, "제목 session"), InlineData(Level.Info, "제목 session"), InlineData(Level.Good, "뚜렷한 문제를 찾지 못했습니다")] public void 프레임을_재지_못했거나_낮으면_문제가_없다고_하지_않는다(Level level, string expected)
+        {
+            var all = new[] { F(Level.Info, "a"), new Finding(level, "session", "제목 session", "이유") };
+            Assert.Equal(expected, ReportWriter.Headline(all));
+            string html = ReportWriter.Build(new SystemFacts(), all, new List<Sample>(), new SessionResult());
+            Assert.Equal(level == Level.Unknown, html.Contains("<details open><summary>확인 못 함"));
+        }
+
+        [Fact] public void 문제가_없으면_참고_항목을_세_개까지_보인다() => Assert.Equal(new[] { "session", "a", "b", "c" }, Ids(F(Level.Good, "session"), F(Level.Info, "a"), F(Level.Info, "b"), F(Level.Info, "c"), F(Level.Info, "d"), F(Level.Good, "disk")));
     }
 
     public class HardwareErrorTests
     {
         static Finding Check(string id, Action<SystemFacts> change) { var f = new SystemFacts(); change(f); return FactRules.Evaluate(f).Single(x => x.Id == id); }
+
+        [Theory, InlineData(true, false, "memory-speed"), InlineData(false, false, null), InlineData(null, true, null), InlineData(null, false, "memory-speed")]
+        public void 램_불량이나_오류가_있으면_XMP를_켜라고_하지_않는다(bool? passed, bool errors, string expected)
+        {
+            foreach (int? rated in new int?[] { 3200, null })
+            {
+                var f = new SystemFacts { MemoryTestPassed = passed, HardwareErrors = new Dictionary<string, int>() };
+                f.Memory.Add(new MemoryStick { GB = 8, Speed = 2133, Type = 26, Rated = rated }); if (errors) f.HardwareErrors["메모리"] = 1;
+                var found = FactRules.Evaluate(f);
+                Assert.Equal(expected == null ? null : rated == null ? expected + "-maybe" : expected, found.SingleOrDefault(x => x.Id.StartsWith("memory-speed"))?.Id);
+                Assert.DoesNotContain(found, x => x.Id == "memory");
+            }
+        }
+
+        [Fact] public void 녹화_설정이_하나라도_켜져_있으면_이유를_보인다() =>
+            Assert.Equal(Level.Info, Check("capture", f => f.GameDvr = new RegistryState { Exists = true, Value = 0 }).Level);
 
         [Theory, InlineData(19, "CPU"), InlineData(18, "CPU"), InlineData(47, "메모리"), InlineData(46, "메모리"), InlineData(17, "PCIe 장치"), InlineData(1, "종류를 알 수 없는 부품")]
         public void 오류_번호로_부품을_가린다(int id, string part) => Assert.Equal(part, FactRules.HardwarePart(id));
@@ -113,6 +157,41 @@ namespace FrameDropChecker.Tests
 
         public SettingFixerTests() { root = Registry.CurrentUser.CreateSubKey(keyPath); user = new UserContext(root, folder); }
         public void Dispose() { root.Dispose(); Registry.CurrentUser.DeleteSubKeyTree(keyPath); if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+
+        [Fact] public void 프로그램을_그냥_열어도_되돌리기가_보이고_두_번_눌러도_기록이_시작되지_않는다()
+        {
+            Directory.CreateDirectory(user.BackupFolder); File.WriteAllText(Path.Combine(user.BackupFolder, "되돌리기-1.json"), "[]");
+            Exception failure = null;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    const System.Reflection.BindingFlags All = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    using (var form = new MainForm(user))
+                    {
+                        object Field(string name) => typeof(MainForm).GetField(name, All).GetValue(form);
+                        // 창을 띄우지 않으므로 컨트롤이 스스로 가진 표시 상태를 읽는다.
+                        bool Shown(string name) => (bool)typeof(System.Windows.Forms.Control).GetMethod("GetState", All).Invoke(Field(name), new object[] { 2 });
+                        void Call(string name, params object[] values) => typeof(MainForm).GetMethod(name, All).Invoke(form, values);
+                        Assert.True(Shown("undo")); Assert.True(Shown("memoryTest")); Assert.False(Shown("again"));
+                        Call("ShowResult", new List<Finding> { new Finding(Level.Good, "session", "a", "b") }, new SessionResult());
+                        Call("OnAction"); Assert.Equal("Done", Field("step").ToString());
+                        System.Threading.Thread.Sleep(System.Windows.Forms.SystemInformation.DoubleClickTime + 50);
+                        Call("OnAction"); Assert.Equal("Ready", Field("step").ToString());
+                    }
+                }
+                catch (Exception e) { failure = e; }
+            });
+            thread.SetApartmentState(System.Threading.ApartmentState.STA); thread.Start(); thread.Join();
+            Assert.Null(failure);
+        }
+
+        [Theory, InlineData(null, @"C:\Users\a\Documents"), InlineData(@"%USERPROFILE%\OneDrive\문서", @"C:\Users\a\OneDrive\문서"), InlineData(@"D:\문서", @"D:\문서"), InlineData(@"%OTHER%\문서", @"C:\Users\a\Documents")]
+        public void 다른_계정의_문서_폴더를_찾는다(string value, string expected)
+        {
+            if (value != null) using (var k = root.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders")) k.SetValue("Personal", value, RegistryValueKind.ExpandString);
+            Assert.Equal(expected, UserContext.DocumentsOf(root, @"C:\Users\a"));
+        }
 
         SettingFixer Fixer() => new SettingFixer(user, () => power, g => power = g, () => running);
         void Put(string path, string name, object value) { using (var k = root.CreateSubKey(path)) k.SetValue(name, value); }
